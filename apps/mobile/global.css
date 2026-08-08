@@ -1,0 +1,10 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* Inter is loaded in app/_layout.tsx via expo-font; this helps Expo web. */
+  body {
+    font-family: Inter_400Regular, ui-sans-serif, system-ui, sans-serif;
+  }
+}

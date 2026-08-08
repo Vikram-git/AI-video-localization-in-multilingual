@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "VoxShift",
+    "slug": "voxshift",
+    "version": "1.0.0",
+    "orientation": "default",
+    "scheme": "voxshift",
+    "userInterfaceStyle": "automatic",
+    "plugins": [
+      "expo-router",
+      "expo-document-picker",
+      "expo-font",
+      "expo-video"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

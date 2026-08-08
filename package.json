@@ -1,0 +1,27 @@
+{
+  "name": "linguavid",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "apps/mobile",
+    "shared"
+  ],
+  "scripts": {
+    "postinstall": "patch-package && node scripts/link-mobile-workspace-deps.js",
+    "web:dev": "npm --workspace apps/web run dev",
+    "mobile:start": "npm --workspace apps/mobile run start",
+    "mobile:start:lan": "npm --workspace apps/mobile run start:lan",
+    "start:lan": "npm --workspace apps/mobile run start:lan",
+    "android": "expo run:android",
+    "ios": "expo run:ios"
+  },
+  "devDependencies": {
+    "patch-package": "^8.0.1"
+  },
+  "version": "1.0.0",
+  "dependencies": {
+    "expo": "~54.0.34",
+    "react": "19.1.0",
+    "react-native": "0.81.5"
+  }
+}
