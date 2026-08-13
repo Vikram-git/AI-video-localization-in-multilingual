@@ -38,7 +38,7 @@ class StorageService:
         self.ensure_bucket()
 
     def ensure_bucket(self) -> None:
-        """Create the configured MinIO/S3 bucket if it is missing."""
+        """Create the configured MinIO/S3 bucket if it is missing and allow public reads."""
         try:
             self.client.head_bucket(Bucket=self.bucket)
         except ClientError:
@@ -46,8 +46,25 @@ class StorageService:
                 self.client.create_bucket(Bucket=self.bucket)
             except (ClientError, BotoCoreError):
                 # MinIO may be down; local fallback still works for uploads/downloads.
-                pass
+                return
         except BotoCoreError:
+            return
+
+        # Local/dev convenience: allow anonymous GetObject so players/download links work.
+        policy = {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Principal": {"AWS": ["*"]},
+                    "Action": ["s3:GetObject"],
+                    "Resource": [f"arn:aws:s3:::{self.bucket}/*"],
+                }
+            ],
+        }
+        try:
+            self.client.put_bucket_policy(Bucket=self.bucket, Policy=json.dumps(policy))
+        except (ClientError, BotoCoreError):
             pass
 
     @staticmethod
@@ -162,16 +179,38 @@ class StorageService:
         self.client.abort_multipart_upload(Bucket=self.bucket, Key=key, UploadId=upload_id)
 
     def object_key_from_url(self, url: str) -> str:
-        parsed = urlparse(url)
-        local_prefix = f"{settings.api_prefix}/upload/local-file/"
-        if local_prefix in parsed.path:
-            return parsed.path.split(local_prefix, 1)[1]
-        return parsed.path.removeprefix(f"/{self.bucket}/")
+        parsed = urlparse(url if "://" in url else f"http://local{url}")
+        path = parsed.path
+        for prefix in (
+            f"{settings.api_prefix}/upload/local-file/",
+            f"{settings.api_prefix}/upload/object/",
+            "/upload/local-file/",
+            "/upload/object/",
+        ):
+            if prefix in path:
+                return path.split(prefix, 1)[1]
+        return path.removeprefix(f"/{self.bucket}/").lstrip("/")
 
     def public_url(self, key: str) -> str:
+        # Always serve through the API so browsers (and Dev Tunnels) never hit private MinIO URLs.
         if (self.local_files_root / key).exists():
             return f"{settings.api_prefix}/upload/local-file/{key}"
-        return f"{self.endpoint}/{self.bucket}/{key}"
+        return f"{settings.api_prefix}/upload/object/{key}"
+
+    def accessible_url(self, stored_url: str | None) -> str | None:
+        if not stored_url:
+            return None
+        key = self.object_key_from_url(stored_url)
+        if not key:
+            return stored_url
+        return self.public_url(key)
+
+    def open_object(self, key: str):
+        """Return a readable file-like object for a stored key (local disk or MinIO)."""
+        local_path = self.local_file_path(key)
+        if local_path.exists():
+            return local_path.open("rb")
+        return self.client.get_object(Bucket=self.bucket, Key=key)["Body"]
 
     def upload_file(self, local_path: str, key: str) -> str:
         try:

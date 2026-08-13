@@ -16,6 +16,15 @@ from celery_worker import celery_app
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
+def _serialize_job(job: Job) -> JobRead:
+    data = JobRead.model_validate(job)
+    data.output_url = storage_service.accessible_url(data.output_url)
+    data.srt_url = storage_service.accessible_url(data.srt_url)
+    data.vtt_url = storage_service.accessible_url(data.vtt_url)
+    data.input_url = storage_service.accessible_url(data.input_url) or data.input_url
+    return data
+
+
 @router.post("", response_model=JobRead)
 async def create_job_endpoint(
     payload: JobCreate, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
@@ -30,7 +39,7 @@ async def create_job_endpoint(
             "options": payload.options.model_dump(),
         },
     )
-    return JobRead.model_validate(job)
+    return _serialize_job(job)
 
 
 @router.get("", response_model=JobListResponse)
@@ -41,7 +50,7 @@ async def list_jobs_endpoint(
     user: User = Depends(get_current_user),
 ) -> JobListResponse:
     items, total = await list_jobs(db, user.id, page, page_size)
-    return JobListResponse(items=[JobRead.model_validate(item) for item in items], page=page, page_size=page_size, total=total)
+    return JobListResponse(items=[_serialize_job(item) for item in items], page=page, page_size=page_size, total=total)
 
 
 @router.get("/{job_id}", response_model=JobRead)
@@ -53,7 +62,7 @@ async def get_job(job_id: uuid.UUID, db: AsyncSession = Depends(get_db), user: U
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": "Not Found", "detail": "Job not found", "code": "JOB_NOT_FOUND"},
         )
-    return JobRead.model_validate(job)
+    return _serialize_job(job)
 
 
 @router.delete("/{job_id}")

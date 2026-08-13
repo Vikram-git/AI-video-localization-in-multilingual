@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
@@ -108,3 +108,43 @@ async def get_local_file(object_key: str) -> FileResponse:
             detail={"error": "Not Found", "detail": "File not found", "code": "FILE_NOT_FOUND"},
         )
     return FileResponse(path=file_path, filename=file_path.name)
+
+
+@router.get("/object/{object_key:path}")
+async def get_stored_object(object_key: str) -> StreamingResponse:
+    """Stream a stored object from local disk or MinIO (tunnel/browser safe)."""
+    try:
+        body = storage_service.open_object(object_key)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "Not Found", "detail": "File not found", "code": "FILE_NOT_FOUND"},
+        ) from exc
+
+    filename = object_key.rsplit("/", 1)[-1]
+    media_type = "application/octet-stream"
+    lower = filename.lower()
+    if lower.endswith(".mp4"):
+        media_type = "video/mp4"
+    elif lower.endswith(".srt"):
+        media_type = "application/x-subrip"
+    elif lower.endswith(".vtt"):
+        media_type = "text/vtt"
+
+    def _iterfile():
+        try:
+            while True:
+                chunk = body.read(1024 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            close = getattr(body, "close", None)
+            if callable(close):
+                close()
+
+    return StreamingResponse(
+        _iterfile(),
+        media_type=media_type,
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )

@@ -13,6 +13,26 @@ import { useJobProgress } from "../hooks/useJobProgress";
 import { useJobStore } from "../stores/jobStore";
 import { Job } from "../types";
 
+function mediaHref(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  try {
+    const parsed = new URL(url, window.location.origin);
+    if (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.port === "9000") {
+      // Rewrite private MinIO / absolute localhost links to same-origin API paths.
+      const marker = "/linguavid/";
+      const idx = parsed.pathname.indexOf(marker);
+      if (idx >= 0) {
+        const key = parsed.pathname.slice(idx + marker.length);
+        return `/api/v1/upload/object/${key}`;
+      }
+      return `${parsed.pathname}${parsed.search}`;
+    }
+    return url.startsWith("/") ? url : parsed.href;
+  } catch {
+    return url;
+  }
+}
+
 function statusVariant(status: Job["status"]) {
   if (status === "completed") return "success" as const;
   if (status === "failed") return "danger" as const;
@@ -54,6 +74,9 @@ export function JobDetailPage() {
   }
 
   const isCompleted = job.status === "completed" && Boolean(job.output_url);
+  const outputHref = mediaHref(job.output_url);
+  const srtHref = mediaHref(job.srt_url);
+  const vttHref = mediaHref(job.vtt_url);
 
   return (
     <div className="page-shell">
@@ -94,7 +117,7 @@ export function JobDetailPage() {
         <div className="space-y-5">
           {isCompleted ? (
             <Card padded={false} className="overflow-hidden">
-              <VideoPlayer sourceUrl={job.output_url} />
+              <VideoPlayer sourceUrl={outputHref} />
             </Card>
           ) : (
             <Card>
@@ -139,9 +162,9 @@ export function JobDetailPage() {
             <CardHeader title="Downloads" />
             {isCompleted ? (
               <div className="space-y-2">
-                <DownloadLink href={job.output_url!} label="Localized video" sublabel="MP4" />
-                {job.srt_url && <DownloadLink href={job.srt_url} label="Subtitles" sublabel="SRT" />}
-                {job.vtt_url && <DownloadLink href={job.vtt_url} label="Subtitles" sublabel="VTT" />}
+                {outputHref && <DownloadLink href={outputHref} label="Localized video" sublabel="MP4" />}
+                {srtHref && <DownloadLink href={srtHref} label="Subtitles" sublabel="SRT" />}
+                {vttHref && <DownloadLink href={vttHref} label="Subtitles" sublabel="VTT" />}
               </div>
             ) : (
               <p className="text-sm text-text-muted">Downloads will be available once the job finishes.</p>
