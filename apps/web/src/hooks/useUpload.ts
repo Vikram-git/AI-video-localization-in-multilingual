@@ -3,6 +3,19 @@ import { completeUpload, initUpload } from "../api/upload";
 
 const CHUNK_SIZE = 5 * 1024 * 1024;
 
+/** Turn localhost absolute URLs into same-origin paths (Dev Tunnel safe). */
+function resolveChunkUrl(url: string): string {
+  try {
+    const parsed = new URL(url, window.location.origin);
+    if (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") {
+      return `${parsed.pathname}${parsed.search}`;
+    }
+    return parsed.href;
+  } catch {
+    return url;
+  }
+}
+
 export function useUpload() {
   const [progress, setProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
@@ -18,13 +31,13 @@ export function useUpload() {
         const start = idx * CHUNK_SIZE;
         const end = Math.min(start + CHUNK_SIZE, file.size);
         const blob = file.slice(start, end);
-        const response = await fetch(init.chunk_urls[idx], {
+        const response = await fetch(resolveChunkUrl(init.chunk_urls[idx]), {
           method: "PUT",
           body: blob,
           headers: { "Content-Type": "application/octet-stream" }
         });
         if (!response.ok) {
-          throw new Error(`Chunk upload failed for part ${idx + 1}`);
+          throw new Error(`Chunk upload failed for part ${idx + 1} (HTTP ${response.status})`);
         }
         const etag = response.headers.get("ETag")?.replace(/"/g, "");
         if (!etag) {

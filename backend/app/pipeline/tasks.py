@@ -34,6 +34,15 @@ def _progress(job_id: str, stage: str, percent: int, message: str) -> None:
 
 
 def _download_file(url: str, target_path: str) -> None:
+    # Relative / local-file URLs are served from disk (Dev Tunnel friendly).
+    if url.startswith("/") or "/upload/local-file/" in url:
+        key = storage_service.object_key_from_url(url if "://" in url else f"http://local{url}")
+        source = storage_service.local_file_path(key)
+        if source.exists():
+            shutil.copy2(source, target_path)
+            return
+        if url.startswith("/"):
+            url = f"http://127.0.0.1:8000{url}"
     with httpx.Client(timeout=120.0) as client:
         response = client.get(url)
         response.raise_for_status()

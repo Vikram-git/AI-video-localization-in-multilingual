@@ -91,8 +91,9 @@ export function VideoUploader() {
         options: { subtitle_burn: subtitleBurn, subtitle_format: "srt", voice_dubbing: voiceDubbing, lip_sync: false }
       });
       navigate(`/jobs/${job.id}`);
-    } catch {
-      setErrorMessage("Upload failed. Please try again.");
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "Upload failed. Please try again.";
+      setErrorMessage(detail);
     }
   };
 

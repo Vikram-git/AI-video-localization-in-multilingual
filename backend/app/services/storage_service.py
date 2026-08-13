@@ -81,7 +81,7 @@ class StorageService:
 
     def get_presigned_get_url(self, key: str, expires_seconds: int = 3600) -> str:
         if self.local_file_path(key).exists():
-            return f"{self.local_endpoint}{settings.api_prefix}/upload/local-file/{key}"
+            return f"{settings.api_prefix}/upload/local-file/{key}"
         return self.client.generate_presigned_url(
             "get_object",
             Params={"Bucket": self.bucket, "Key": key},
@@ -89,18 +89,16 @@ class StorageService:
         )
 
     def create_multipart_upload(self, key: str, content_type: str) -> str:
-        try:
-            response = self.client.create_multipart_upload(Bucket=self.bucket, Key=key, ContentType=content_type)
-            return response["UploadId"]
-        except (ClientError, BotoCoreError):
-            # Fallback for local development when object storage is unavailable/unwritable.
-            upload_id = f"local-{uuid.uuid4()}"
-            self._write_local_meta(upload_id, key, content_type)
-            return upload_id
+        # Browser chunk uploads always go through the API (local multipart).
+        # Presigned MinIO URLs use localhost:9000 and break under Dev Tunnels / remote clients.
+        upload_id = f"local-{uuid.uuid4()}"
+        self._write_local_meta(upload_id, key, content_type)
+        return upload_id
 
     def get_presigned_upload_part_url(self, key: str, upload_id: str, part_number: int, expires_seconds: int = 3600) -> str:
         if self._is_local_upload(upload_id):
-            return f"{self.local_endpoint}{settings.api_prefix}/upload/local-part/{upload_id}/{part_number}"
+            # Relative path so Vite / Dev Tunnel same-origin proxy works.
+            return f"{settings.api_prefix}/upload/local-part/{upload_id}/{part_number}"
         return self.client.generate_presigned_url(
             "upload_part",
             Params={
@@ -157,7 +155,7 @@ class StorageService:
 
     def public_url(self, key: str) -> str:
         if (self.local_files_root / key).exists():
-            return f"{self.local_endpoint}{settings.api_prefix}/upload/local-file/{key}"
+            return f"{settings.api_prefix}/upload/local-file/{key}"
         return f"{self.endpoint}/{self.bucket}/{key}"
 
     def upload_file(self, local_path: str, key: str) -> str:
