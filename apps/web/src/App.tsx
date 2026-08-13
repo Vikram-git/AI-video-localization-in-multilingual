@@ -1,4 +1,5 @@
 import type { FC, JSX, ReactNode } from "react";
+import { useEffect } from "react";
 import type { RouteProps } from "react-router-dom";
 import { Navigate, Route as RouterRoute, Routes as RouterRoutes } from "react-router-dom";
 
@@ -21,6 +22,14 @@ import { useAuthStore } from "./stores/authStore";
 
 function ProtectedRoute({ children }: { children: JSX.Element }) {
   const token = useAuthStore((s) => s.token);
+  const hydrated = useAuthStore((s) => s.hydrated);
+  if (!hydrated) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-bg text-sm text-text-muted">
+        Restoring session…
+      </div>
+    );
+  }
   if (!token) return <Navigate to="/auth" replace />;
   return <AppShell>{children}</AppShell>;
 }
@@ -31,6 +40,14 @@ function PublicRoute({ children }: { children: JSX.Element }) {
 
 function LandingGate() {
   const token = useAuthStore((s) => s.token);
+  const hydrated = useAuthStore((s) => s.hydrated);
+  if (!hydrated) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-bg text-sm text-text-muted">
+        Restoring session…
+      </div>
+    );
+  }
   if (token) return <Navigate to="/dashboard" replace />;
   return (
     <PublicShell>
@@ -41,6 +58,11 @@ function LandingGate() {
 
 export default function App() {
   useApplyTheme();
+  const hydrate = useAuthStore((s) => s.hydrate);
+
+  useEffect(() => {
+    void hydrate();
+  }, [hydrate]);
 
   return (
     <Routes>

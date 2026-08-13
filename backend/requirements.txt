@@ -29,3 +29,5 @@ cutlet==0.5.0
 unidic-lite==1.0.8
 pytest==8.3.2
 pytest-asyncio==0.23.8
+greenlet==3.5.5
+psycopg2-binary==2.9.12

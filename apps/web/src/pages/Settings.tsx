@@ -1,4 +1,5 @@
 import { useNavigate } from "react-router-dom";
+import { resolveApiBaseUrl } from "../api/endpoints";
 import { PageHeader } from "../components/layout/PageHeader";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -6,12 +7,11 @@ import { Card, CardHeader } from "../components/ui/Card";
 import { ThemeToggle } from "../components/ui/ThemeToggle";
 import { useAuthStore } from "../stores/authStore";
 
-const apiBaseUrl = import.meta.env.VITE_API_URL ?? "http://localhost:8000/api/v1";
-
 export function SettingsPage() {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
   const navigate = useNavigate();
+  const apiBaseUrl = resolveApiBaseUrl();
 
   const handleLogout = () => {
     logout();

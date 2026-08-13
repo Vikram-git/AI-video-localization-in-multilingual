@@ -3,12 +3,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
+from app.database import SessionLocal
 from app.pipeline.realtime.translator import warmup_ollama
 from app.routers.call import router as call_router
 from app.routers.auth import router as auth_router
 from app.routers.jobs import router as jobs_router
 from app.routers.upload import router as upload_router
 from app.routers.ws import router as ws_router
+from app.services.demo_seed import ensure_demo_user
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name)
@@ -21,6 +23,7 @@ app.add_middleware(
         "http://localhost:5174",
         "http://127.0.0.1:5174",
     ],
+    allow_origin_regex=r"https://.*\.((inc1|eus|wus2|uks)\.)?devtunnels\.ms",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -54,6 +57,13 @@ async def health() -> dict:
 
 @app.on_event("startup")
 async def startup_event() -> None:
+    # Permanent demo account for Auto-fill demo login.
+    try:
+        async with SessionLocal() as session:
+            await ensure_demo_user(session)
+    except Exception:
+        pass
+
     # Best effort warmup for realtime translation.
     try:
         await warmup_ollama()

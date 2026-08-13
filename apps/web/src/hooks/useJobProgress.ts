@@ -1,8 +1,7 @@
 import { useEffect } from "react";
+import { resolveWsBaseUrl } from "../api/endpoints";
 import { useAuthStore } from "../stores/authStore";
 import { useJobStore } from "../stores/jobStore";
-
-const wsBase = import.meta.env.VITE_WS_URL ?? "ws://localhost:8000/api/v1/ws";
 
 export function useJobProgress(jobId?: string) {
   const token = useAuthStore((s) => s.token);
@@ -14,6 +13,7 @@ export function useJobProgress(jobId?: string) {
     let stopped = false;
     let reconnectAttempts = 0;
     let reconnectTimer: number | undefined;
+    const wsBase = resolveWsBaseUrl();
 
     const closeSocket = () => {
       if (ws && ws.readyState === WebSocket.OPEN) {

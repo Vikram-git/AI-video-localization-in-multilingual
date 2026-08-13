@@ -7,6 +7,7 @@ import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { TextInputField } from "../../components/ui/TextInputField";
 import { ThemedText } from "../../components/ui/ThemedText";
+import { DEMO_CREDENTIALS } from "../../constants/demo";
 import { useAuthStore } from "../../stores/authStore";
 
 export default function LoginScreen() {
@@ -18,18 +19,28 @@ export default function LoginScreen() {
   const [error, setError] = useState<string | null>(null);
   const canSubmit = email.trim().length > 0 && password.length > 0 && !submitting;
 
-  async function handleSubmit() {
-    if (!canSubmit) return;
+  async function signIn(nextEmail: string, nextPassword: string) {
     setSubmitting(true);
     setError(null);
     try {
-      await login(email.trim(), password);
+      await login(nextEmail.trim(), nextPassword);
       router.replace("/(tabs)");
     } catch (err: any) {
       setError(err?.message ?? "Login failed. Please try again.");
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function handleSubmit() {
+    if (!canSubmit) return;
+    await signIn(email, password);
+  }
+
+  async function fillDemoAndSignIn() {
+    setEmail(DEMO_CREDENTIALS.email);
+    setPassword(DEMO_CREDENTIALS.password);
+    await signIn(DEMO_CREDENTIALS.email, DEMO_CREDENTIALS.password);
   }
 
   return (
@@ -59,8 +70,13 @@ export default function LoginScreen() {
               ) : null}
 
               <Button label="Sign in" onPress={handleSubmit} loading={submitting} disabled={!canSubmit} fullWidth rightIcon={<Feather name="arrow-right" size={16} color="#fff" />} />
+              <Button label="Auto-fill demo" onPress={fillDemoAndSignIn} disabled={submitting} fullWidth variant="secondary" />
             </View>
           </Card>
+
+          <ThemedText variant="muted" className="mt-3 text-center text-xs">
+            Demo: {DEMO_CREDENTIALS.email} / {DEMO_CREDENTIALS.password}
+          </ThemedText>
 
           <View className="mt-5 flex-row justify-center">
             <ThemedText variant="muted">Don't have an account? </ThemedText>

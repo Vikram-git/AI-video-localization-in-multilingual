@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { resolveApiBaseUrl } from "../api/endpoints";
 import { useCallStore } from "../stores/callStore";
 import type { SubtitleEvent } from "../types";
 
@@ -33,8 +34,8 @@ export function useSubtitleSocket(params: Params) {
   const setParticipantMuted = useCallStore((s) => s.setParticipantMuted);
 
   const wsUrl = useMemo(() => {
-    const api = import.meta.env.VITE_API_URL ?? "http://localhost:8000/api/v1";
-    const base = api.replace(/^http/, "ws").replace("/api/v1", "");
+    const api = resolveApiBaseUrl();
+    const base = api.replace(/^http/, "ws").replace(/\/api\/v1\/?$/, "");
     return `${base}/api/v1/call/ws/${roomId}?token=${encodeURIComponent(token)}&participant_id=${encodeURIComponent(participantId)}`;
   }, [roomId, token, participantId]);
 

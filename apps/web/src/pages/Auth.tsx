@@ -6,6 +6,7 @@ import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
+import { DEMO_CREDENTIALS } from "../constants/demo";
 import { authCardVariants, mainPageVariants, staggerContainer, staggerItem } from "../motion/variants";
 import { useAuthStore } from "../stores/authStore";
 
@@ -18,19 +19,29 @@ export function AuthPage() {
   const setAuth = useAuthStore((s) => s.setAuth);
   const navigate = useNavigate();
 
-  const onSubmit = async (event: FormEvent) => {
-    event.preventDefault();
+  const signIn = async (nextEmail: string, nextPassword: string) => {
     setErrorMessage(null);
     setSubmitting(true);
     try {
-      const data = await login(email, password);
+      const data = await login(nextEmail, nextPassword);
       setAuth(data.access_token, data.user);
-      navigate("/upload");
+      navigate("/dashboard");
     } catch {
       setErrorMessage("Invalid email or password.");
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const onSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    await signIn(email, password);
+  };
+
+  const fillDemoAndSignIn = async () => {
+    setEmail(DEMO_CREDENTIALS.email);
+    setPassword(DEMO_CREDENTIALS.password);
+    await signIn(DEMO_CREDENTIALS.email, DEMO_CREDENTIALS.password);
   };
 
   const features = [
@@ -126,7 +137,21 @@ export function AuthPage() {
             <Button type="submit" className="w-full" loading={submitting}>
               {submitting ? "Signing in..." : "Sign in"}
             </Button>
+
+            <Button
+              type="button"
+              variant="secondary"
+              className="w-full"
+              disabled={submitting}
+              onClick={fillDemoAndSignIn}
+            >
+              Auto-fill demo
+            </Button>
           </form>
+
+          <p className="mt-3 text-center text-xs text-text-muted">
+            Demo: {DEMO_CREDENTIALS.email} / {DEMO_CREDENTIALS.password}
+          </p>
 
           <div className="mt-5 text-center text-sm text-text-muted">
             New here?{" "}

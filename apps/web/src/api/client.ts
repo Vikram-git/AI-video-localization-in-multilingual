@@ -1,12 +1,13 @@
 import axios from "axios";
 
 import { useAuthStore } from "../stores/authStore";
+import { resolveApiBaseUrl } from "./endpoints";
 
-const baseURL = import.meta.env.VITE_API_URL ?? "http://localhost:8000/api/v1";
-
-export const api = axios.create({ baseURL });
+export const api = axios.create({ baseURL: resolveApiBaseUrl() });
 
 api.interceptors.request.use((config) => {
+  // Re-resolve on each request so tunnel/local switches stay correct after navigation.
+  config.baseURL = resolveApiBaseUrl();
   const token = localStorage.getItem("voxshift_token") ?? localStorage.getItem("linguavid_token");
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
