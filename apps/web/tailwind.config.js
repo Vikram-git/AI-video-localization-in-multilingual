@@ -6,16 +6,21 @@ export default {
     extend: {
       colors: {
         brand: {
-          50: "#eef2ff",
-          100: "#e0e7ff",
-          200: "#c7d2fe",
-          300: "#a5b4fc",
-          400: "#818cf8",
-          500: "#6366f1",
-          600: "#4f46e5",
-          700: "#4338ca",
-          800: "#3730a3",
-          900: "#312e81"
+          50: "#f0fdfa",
+          100: "#ccfbf1",
+          200: "#99f6e4",
+          300: "#5eead4",
+          400: "#2dd4bf",
+          500: "#14b8a6",
+          600: "#0d9488",
+          700: "#0f766e",
+          800: "#115e59",
+          900: "#134e4a"
+        },
+        accent: {
+          DEFAULT: "#f97316",
+          soft: "#ffedd5",
+          deep: "#c2410c"
         },
         success: {
           50: "#ecfdf5",
@@ -39,28 +44,31 @@ export default {
         border: "rgb(var(--border) / <alpha-value>)",
         text: "rgb(var(--text) / <alpha-value>)",
         "text-muted": "rgb(var(--text-muted) / <alpha-value>)",
-        primary: "#4f46e5",
-        accent: "#10b981"
+        primary: "#0d9488"
       },
       fontFamily: {
-        sans: [
-          "Inter",
-          "system-ui",
-          "-apple-system",
-          "BlinkMacSystemFont",
-          "Segoe UI",
-          "sans-serif"
-        ]
+        display: ["Syne", "Manrope", "system-ui", "sans-serif"],
+        sans: ["Manrope", "system-ui", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "sans-serif"]
       },
       boxShadow: {
         card: "0 1px 2px 0 rgba(15, 23, 42, 0.04), 0 1px 3px 0 rgba(15, 23, 42, 0.06)",
         "card-hover":
-          "0 4px 12px 0 rgba(15, 23, 42, 0.08), 0 2px 4px 0 rgba(15, 23, 42, 0.06)",
-        focus: "0 0 0 3px rgba(99, 102, 241, 0.25)"
+          "0 10px 30px -12px rgba(13, 148, 136, 0.28), 0 4px 12px rgba(15, 23, 42, 0.06)",
+        focus: "0 0 0 3px rgba(20, 184, 166, 0.28)",
+        orb: "0 30px 80px rgba(13, 148, 136, 0.35)"
       },
       borderRadius: {
         xl: "0.875rem",
         "2xl": "1rem"
+      },
+      keyframes: {
+        "vv-drift": {
+          "0%, 100%": { transform: "translate3d(0,0,0)" },
+          "50%": { transform: "translate3d(0,-12px,0)" }
+        }
+      },
+      animation: {
+        "vv-drift": "vv-drift 6s ease-in-out infinite"
       }
     }
   },

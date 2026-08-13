@@ -208,10 +208,11 @@ function SidebarFooter({
 export function BrandMark() {
   return (
     <div className="flex items-center gap-2.5">
-      <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-sm font-bold text-white">
-        VS
+      <span className="relative inline-flex h-8 w-8 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-brand-500 to-accent text-sm font-bold text-white shadow-orb">
+        <span className="absolute inset-0 bg-[radial-gradient(circle_at_30%_25%,rgba(255,255,255,0.45),transparent_45%)]" />
+        <span className="relative">VV</span>
       </span>
-      <span className="text-base font-semibold tracking-tight text-text">VoxShift</span>
+      <span className="font-display text-base font-bold tracking-tight text-text">Voice Versa</span>
     </div>
   );
 }

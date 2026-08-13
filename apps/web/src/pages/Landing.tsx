@@ -1,6 +1,6 @@
 import { motion, useReducedMotion } from "framer-motion";
 import { Link } from "react-router-dom";
-import { Badge } from "../components/ui/Badge";
+import { VoiceVerseScene } from "../components/brand/VoiceVerseScene";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { inViewSectionVariants, inViewViewport, staggerContainer, staggerItem } from "../motion/variants";
@@ -9,7 +9,7 @@ export function LandingPage() {
   const reduced = useReducedMotion() ?? false;
 
   return (
-    <div className="bg-bg">
+    <div className="bg-transparent">
       <Hero reduced={reduced} />
       <TrustStrip reduced={reduced} />
       <Overview reduced={reduced} />
@@ -24,105 +24,76 @@ export function LandingPage() {
 function Hero({ reduced }: { reduced: boolean }) {
   return (
     <section className="relative overflow-hidden">
-      <div className="absolute inset-x-0 top-0 -z-10 h-[420px] bg-gradient-to-b from-brand-50/60 to-transparent dark:from-brand-500/10" />
-      <div className="mx-auto max-w-6xl px-4 pb-16 pt-14 md:px-6 md:pb-24 md:pt-20">
+      <div className="vv-hero-mesh pointer-events-none absolute inset-0 -z-10" />
+      <div className="absolute inset-x-0 bottom-0 -z-10 h-40 bg-gradient-to-t from-bg to-transparent" />
+
+      <div className="mx-auto grid min-h-[calc(100vh-4rem)] max-w-6xl items-center gap-10 px-4 pb-16 pt-10 md:grid-cols-[1.05fr_1fr] md:gap-8 md:px-6 md:pb-20 md:pt-8">
         <motion.div
-          className="grid gap-10 md:grid-cols-[1.1fr_1fr] md:items-center"
+          className="min-w-0"
           variants={staggerContainer(reduced)}
           initial="hidden"
           animate="visible"
         >
-          <motion.div className="min-w-0" variants={staggerContainer(reduced)}>
-            <motion.div variants={staggerItem(reduced)}>
-              <Badge variant="brand" dot>
-                AI video localization platform
-              </Badge>
-            </motion.div>
-            <motion.h1
-              variants={staggerItem(reduced)}
-              className="mt-5 text-4xl font-semibold leading-[1.05] tracking-tight text-text md:text-5xl lg:text-6xl"
-            >
-              VoxShift
-              <span className="block text-2xl font-medium text-brand-600 dark:text-brand-400 md:text-3xl">
-                Where every voice finds a new language.
-              </span>
-            </motion.h1>
-            <motion.p variants={staggerItem(reduced)} className="mt-5 max-w-xl text-base text-text-muted md:text-lg">
-              A production-grade full-stack platform for video localization with transcription, script-aware translation,
-              time-aligned dubbing, and subtitle-ready delivery.
-            </motion.p>
-            <motion.div variants={staggerItem(reduced)} className="mt-8 flex flex-wrap items-center gap-3">
-              <Link to="/register">
-                <Button size="lg">Get started free</Button>
-              </Link>
-              <Link to="/auth">
-                <Button size="lg" variant="secondary">
-                  Sign in
-                </Button>
-              </Link>
-            </motion.div>
-            <motion.p variants={staggerItem(reduced)} className="mt-3 text-xs text-text-muted">
-              No credit card required.
-            </motion.p>
+          <motion.p
+            variants={staggerItem(reduced)}
+            className="font-display text-5xl font-extrabold leading-[0.92] tracking-tight text-text sm:text-6xl md:text-7xl"
+          >
+            Voice Versa
+          </motion.p>
+          <motion.h1
+            variants={staggerItem(reduced)}
+            className="mt-5 max-w-xl text-xl font-semibold leading-snug tracking-tight text-brand-800 dark:text-brand-200 md:text-2xl"
+          >
+            Turn any spoken video into another language — with studio-grade dubbing.
+          </motion.h1>
+          <motion.p variants={staggerItem(reduced)} className="mt-4 max-w-lg text-base text-text-muted md:text-lg">
+            Transcribe, translate, and voice-shift your content in one cinematic pipeline.
+          </motion.p>
+          <motion.div variants={staggerItem(reduced)} className="mt-8 flex flex-wrap items-center gap-3">
+            <Link to="/register">
+              <Button size="lg">Start free</Button>
+            </Link>
+            <Link to="/auth">
+              <Button size="lg" variant="secondary">
+                Sign in
+              </Button>
+            </Link>
           </motion.div>
-          <motion.div variants={staggerItem(reduced)}>
-            <HeroPreview />
-          </motion.div>
+        </motion.div>
+
+        <motion.div
+          initial={reduced ? false : { opacity: 0, y: 24, rotateX: 8 }}
+          animate={{ opacity: 1, y: 0, rotateX: 0 }}
+          transition={reduced ? { duration: 0 } : { duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
+          className="relative"
+        >
+          <VoiceVerseScene />
         </motion.div>
       </div>
     </section>
   );
 }
 
-function HeroPreview() {
-  return (
-    <div className="relative">
-      <div className="absolute -left-6 -top-6 hidden h-32 w-32 rounded-3xl bg-brand-100/60 blur-2xl md:block dark:bg-brand-500/20" />
-      <div className="relative rounded-2xl border border-border bg-surface p-3 shadow-card">
-        <div className="flex aspect-video w-full items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-brand-50 to-surface-muted dark:from-brand-500/10 dark:to-surface-muted">
-          <div className="flex flex-col items-center text-text-muted">
-            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white text-brand-600 shadow-card-hover dark:bg-surface dark:text-brand-300">
-              <svg viewBox="0 0 24 24" fill="currentColor" className="h-6 w-6">
-                <path d="M8 5v14l11-7z" />
-              </svg>
-            </span>
-            <p className="mt-3 text-sm font-medium text-text">Sample localized preview</p>
-            <p className="text-xs">English → Tamil</p>
-          </div>
-        </div>
-        <div className="mt-3 flex items-center justify-between rounded-lg bg-surface-muted px-3 py-2 text-xs text-text-muted">
-          <span>00:42 / 02:14</span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-success-500" />
-            Live progress streaming
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function TrustStrip({ reduced }: { reduced: boolean }) {
   const items = [
-    "Web + Mobile app",
-    "FastAPI + Celery backend",
+    "Web + Mobile",
     "Whisper transcription",
-    "AI translation quality gates",
+    "Script-aware translation",
     "Time-aligned dubbing",
-    "Subtitle and MP4 delivery"
+    "Subtitle + MP4 delivery"
   ];
   return (
     <motion.section
-      className="border-y border-border bg-surface"
+      className="border-y border-border/80 bg-surface/70 backdrop-blur"
       variants={inViewSectionVariants(reduced)}
       initial="hidden"
       whileInView="visible"
       viewport={inViewViewport}
     >
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-8 gap-y-3 px-4 py-5 text-xs uppercase tracking-wide text-text-muted md:px-6">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-8 gap-y-3 px-4 py-5 text-xs uppercase tracking-[0.16em] text-text-muted md:px-6">
         {items.map((item) => (
           <span key={item} className="flex items-center gap-1.5">
-            <span className="h-1 w-1 rounded-full bg-text-muted/60" />
+            <span className="h-1 w-1 rounded-full bg-brand-500" />
             {item}
           </span>
         ))}
@@ -157,15 +128,23 @@ function Overview({ reduced }: { reduced: boolean }) {
     >
       <SectionHeading
         eyebrow="Project explanation"
-        title="A complete AI localization project from frontend to pipeline."
-        description="VoxShift is designed as a full product system, combining user experience, AI processing, and reliable media delivery."
+        title="A complete AI localization system from frontend to pipeline."
+        description="Voice Versa is designed as a full product: creative UX, local AI processing, and reliable media delivery."
       />
       <div className="mt-10 grid gap-4 md:grid-cols-3">
-        {OVERVIEW_POINTS.map((point) => (
-          <Card key={point.title} hoverable>
-            <h3 className="text-base font-semibold text-text">{point.title}</h3>
-            <p className="mt-1.5 text-sm text-text-muted">{point.body}</p>
-          </Card>
+        {OVERVIEW_POINTS.map((point, i) => (
+          <motion.div
+            key={point.title}
+            initial={reduced ? false : { opacity: 0, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={inViewViewport}
+            transition={{ delay: i * 0.08, duration: 0.45 }}
+          >
+            <Card hoverable>
+              <h3 className="font-display text-lg font-bold text-text">{point.title}</h3>
+              <p className="mt-1.5 text-sm text-text-muted">{point.body}</p>
+            </Card>
+          </motion.div>
         ))}
       </div>
     </motion.section>
@@ -209,7 +188,7 @@ function TechStack({ reduced }: { reduced: boolean }) {
         <div className="mt-10 grid gap-4 sm:grid-cols-2">
           {TECH_STACK.map((item) => (
             <Card key={item.title} hoverable>
-              <h3 className="text-base font-semibold text-text">{item.title}</h3>
+              <h3 className="font-display text-lg font-bold text-text">{item.title}</h3>
               <p className="mt-1.5 text-sm text-text-muted">{item.body}</p>
             </Card>
           ))}
@@ -241,7 +220,7 @@ function Pipeline({ reduced }: { reduced: boolean }) {
           <SectionHeading
             eyebrow="Pipeline"
             title="Traceable from upload to final localized output."
-            description="Each stage is visible in the product so users can monitor, debug, and trust the process."
+            description="Each stage is visible so you can monitor, debug, and trust the process."
             align="left"
           />
           <Link to="/register" className="mt-6 inline-flex">
@@ -273,8 +252,8 @@ function Pipeline({ reduced }: { reduced: boolean }) {
 
 const FAQ_ITEMS = [
   {
-    q: "What does VoxShift do end-to-end?",
-    a: "VoxShift ingests videos, transcribes speech, translates script-aware text, generates dubbed audio, and exports localized media and subtitles."
+    q: "What does Voice Versa do end-to-end?",
+    a: "Voice Versa ingests videos, transcribes speech, translates script-aware text, generates dubbed audio, and exports localized media and subtitles."
   },
   {
     q: "What technologies power this project?",
@@ -286,7 +265,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Are both web and mobile supported?",
-    a: "Yes. VoxShift ships with both web and mobile experiences sharing the same backend APIs."
+    a: "Yes. Voice Versa ships with both web and mobile experiences sharing the same backend APIs."
   }
 ];
 
@@ -305,7 +284,7 @@ function FAQ({ reduced }: { reduced: boolean }) {
           {FAQ_ITEMS.map((item) => (
             <details
               key={item.q}
-              className="group rounded-2xl border border-border bg-surface px-5 py-4 shadow-card open:shadow-card-hover"
+              className="group rounded-2xl border border-border bg-surface/90 px-5 py-4 shadow-card open:shadow-card-hover"
             >
               <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-medium text-text">
                 <span>{item.q}</span>
@@ -337,16 +316,17 @@ function FinalCTA({ reduced }: { reduced: boolean }) {
       whileInView="visible"
       viewport={inViewViewport}
     >
-      <div className="overflow-hidden rounded-3xl bg-gradient-to-br from-brand-600 to-brand-700 p-10 text-white shadow-card-hover md:p-14">
-        <h2 className="max-w-2xl text-3xl font-semibold tracking-tight md:text-4xl">
-          Start localizing your videos with VoxShift.
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-brand-700 via-brand-600 to-accent p-10 text-white shadow-card-hover md:p-14">
+        <div className="pointer-events-none absolute -right-10 -top-16 h-56 w-56 rounded-full bg-white/10 blur-2xl" />
+        <h2 className="font-display max-w-2xl text-3xl font-extrabold tracking-tight md:text-4xl">
+          Start localizing with Voice Versa.
         </h2>
-        <p className="mt-3 max-w-xl text-base text-brand-50">
+        <p className="mt-3 max-w-xl text-base text-white/85">
           Upload a sample, choose a target language, and watch the pipeline build your localized output in minutes.
         </p>
         <div className="mt-7 flex flex-wrap items-center gap-3">
           <Link to="/register">
-            <Button size="lg" className="!bg-white !text-brand-700 hover:!bg-brand-50">
+            <Button size="lg" className="!bg-white !text-brand-800 hover:!bg-brand-50">
               Create your account
             </Button>
           </Link>
@@ -371,8 +351,8 @@ interface SectionHeadingProps {
 function SectionHeading({ eyebrow, title, description, align = "center" }: SectionHeadingProps) {
   return (
     <div className={`mx-auto max-w-2xl ${align === "center" ? "text-center" : "text-left"}`}>
-      <p className="section-title text-brand-600 dark:text-brand-300">{eyebrow}</p>
-      <h2 className="mt-3 text-3xl font-semibold tracking-tight text-text md:text-4xl">{title}</h2>
+      <p className="section-title text-brand-700 dark:text-brand-300">{eyebrow}</p>
+      <h2 className="font-display mt-3 text-3xl font-extrabold tracking-tight text-text md:text-4xl">{title}</h2>
       {description && <p className="mt-3 text-base text-text-muted">{description}</p>}
     </div>
   );

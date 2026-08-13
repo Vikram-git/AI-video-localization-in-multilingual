@@ -29,7 +29,7 @@ export function SettingsPage() {
         <Card>
           <CardHeader
             title="Appearance"
-            description="Choose how VoxShift looks."
+            description="Choose how Voice Versa looks."
           />
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="text-sm text-text-muted">
@@ -55,7 +55,7 @@ export function SettingsPage() {
         <Card>
           <CardHeader title="About" description="Build and runtime details." />
           <div className="space-y-3 text-sm">
-            <Row label="Application" value="VoxShift Web" />
+            <Row label="Application" value="Voice Versa Web" />
             <Row label="API URL" value={apiBaseUrl} />
             <Row
               label="Build mode"

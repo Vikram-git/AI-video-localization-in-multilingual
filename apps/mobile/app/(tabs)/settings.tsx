@@ -63,7 +63,7 @@ export default function SettingsTab() {
         <Card>
           <CardHeader title="About" action={<Feather name="info" size={16} color={palette.brand} />} />
           <View className="gap-3">
-            <Row label="App" value="VoxShift Mobile" />
+            <Row label="App" value="Voice Versa Mobile" />
             <Row label="Tagline" value="Where every voice finds a new language." />
             <Row label="Version" value={appVersion} />
             <Row label="API endpoint" value={API_BASE_URL} mono />

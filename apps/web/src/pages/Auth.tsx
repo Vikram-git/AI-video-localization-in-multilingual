@@ -74,7 +74,7 @@ export function AuthPage() {
         </motion.h1>
         <motion.p variants={staggerItem(reduced)} className="mt-4 max-w-md text-base text-text-muted">
           Sign in to upload videos, watch live progress as our AI pipeline transcribes, translates, and dubs them, and
-          download your localized output in minutes with VoxShift.
+          download your localized output in minutes with Voice Versa.
         </motion.p>
 
         <ul className="mt-8 space-y-3">

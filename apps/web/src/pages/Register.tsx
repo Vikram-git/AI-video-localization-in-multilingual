@@ -60,7 +60,7 @@ export function RegisterPage() {
           variants={staggerItem(reduced)}
           className="mt-3 text-4xl font-semibold leading-tight tracking-tight text-text"
         >
-          Create your VoxShift workspace.
+          Create your Voice Versa workspace.
         </motion.h1>
         <motion.p variants={staggerItem(reduced)} className="mt-4 max-w-md text-base text-text-muted">
           Start localizing videos into 30+ languages using one streamlined pipeline. No setup, no credit card required to

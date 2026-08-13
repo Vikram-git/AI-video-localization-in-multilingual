@@ -52,7 +52,7 @@ export default function LoginScreen() {
               <View className="h-10 w-10 items-center justify-center rounded-2xl bg-brand-600">
                 <ThemedText className="text-white" weight="bold">V</ThemedText>
               </View>
-              <ThemedText className="text-lg" weight="bold">VoxShift</ThemedText>
+              <ThemedText className="text-lg" weight="bold">Voice Versa</ThemedText>
             </View>
             <ThemedText variant="title" weight="bold">Welcome back</ThemedText>
             <ThemedText variant="muted" className="mt-1">Sign in and continue creating amazing localized videos.</ThemedText>

@@ -33,7 +33,7 @@ export function PublicShell({ children }: Props) {
       <main className="flex-1">{children}</main>
       <footer className="border-t border-border bg-surface">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 py-6 text-xs text-text-muted md:flex-row md:px-6">
-          <span>&copy; {new Date().getFullYear()} VoxShift &middot; Where every voice finds a new language.</span>
+          <span>&copy; {new Date().getFullYear()} Voice Versa &middot; Voices that travel.</span>
           <span className="flex items-center gap-4">
             <Link to="/auth" className="hover:text-text">
               Sign in
