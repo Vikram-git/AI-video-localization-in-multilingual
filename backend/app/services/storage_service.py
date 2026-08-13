@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import boto3
+from boto3.exceptions import S3UploadFailedError
 from botocore.client import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
@@ -34,6 +35,20 @@ class StorageService:
             config=Config(signature_version="s3v4"),
             region_name="us-east-1",
         )
+        self.ensure_bucket()
+
+    def ensure_bucket(self) -> None:
+        """Create the configured MinIO/S3 bucket if it is missing."""
+        try:
+            self.client.head_bucket(Bucket=self.bucket)
+        except ClientError:
+            try:
+                self.client.create_bucket(Bucket=self.bucket)
+            except (ClientError, BotoCoreError):
+                # MinIO may be down; local fallback still works for uploads/downloads.
+                pass
+        except BotoCoreError:
+            pass
 
     @staticmethod
     def _is_local_upload(upload_id: str) -> bool:
@@ -160,9 +175,10 @@ class StorageService:
 
     def upload_file(self, local_path: str, key: str) -> str:
         try:
+            self.ensure_bucket()
             self.client.upload_file(local_path, self.bucket, key)
             return self.public_url(key)
-        except (ClientError, BotoCoreError):
+        except (ClientError, BotoCoreError, S3UploadFailedError, OSError):
             # Fall back to local file storage when MinIO/R2 is unstable.
             return self._save_local_file(local_path, key)
 
