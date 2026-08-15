@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "postinstall": "node scripts/postinstall.js",
+    "build": "npm run build --workspace=linguavid-web",
     "web:dev": "npm --workspace apps/web run dev",
     "mobile:start": "npm --workspace apps/mobile run start",
     "mobile:start:lan": "npm --workspace apps/mobile run start:lan",
