@@ -7,7 +7,7 @@
     "shared"
   ],
   "scripts": {
-    "postinstall": "patch-package && node scripts/link-mobile-workspace-deps.js",
+    "postinstall": "node scripts/postinstall.js",
     "web:dev": "npm --workspace apps/web run dev",
     "mobile:start": "npm --workspace apps/mobile run start",
     "mobile:start:lan": "npm --workspace apps/mobile run start:lan",
