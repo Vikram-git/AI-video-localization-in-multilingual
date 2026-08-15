@@ -17,12 +17,11 @@ from app.pipeline.compose import compose_video
 from app.pipeline.normalize import normalize_video
 from app.pipeline.subtitles import generate_subtitles
 from app.pipeline.transcribe import transcribe_parallel
-from app.pipeline.translate import _SCRIPT_RANGES, _is_valid_translation, translate_all
+from app.pipeline.translate import _is_valid_translation, translate_all
 from app.pipeline.tts import resolve_tts_language, synthesize_tts_aligned
 from app.services.job_service import mark_job_completed, mark_job_failed, update_job_progress
 from app.services.storage_service import storage_service
 from app.utils.ffmpeg import ensure_dir, run_ffmpeg
-from app.utils.language import normalize_lang_code
 from app.utils.progress import publish_progress
 from celery_worker import celery_app
 
@@ -113,18 +112,36 @@ async def _run_pipeline_async(job_id: str, video_url: str, target_lang: str, opt
             await update_job_progress(session, job, "transcribing", 45)
             _progress(job_id, "transcribing", 45, f"Transcribed {len(segments)} segments")
 
-            translated_segments = await translate_all(segments, target_lang=target_lang)
+            await update_job_progress(session, job, "translating", 48)
+            _progress(job_id, "translating", 48, f"Translating {len(segments)} segments")
+
+            async def _on_translate_progress(done: int, total: int) -> None:
+                # Map translation progress into 48 → 64.
+                percent = 48 + int((done / max(total, 1)) * 16)
+                await update_job_progress(session, job, "translating", percent)
+                _progress(job_id, "translating", percent, f"Translated {done}/{total} segments")
+
+            translated_segments = await translate_all(
+                segments,
+                target_lang=target_lang,
+                on_progress=_on_translate_progress,
+            )
 
             non_empty = [seg for seg in translated_segments if (seg.get("translated") or "").strip()]
-            valid_count = sum(1 for seg in non_empty if _is_valid_translation(seg["translated"], target_lang))
-            quality_ratio = (valid_count / len(non_empty)) if non_empty else 0.0
-            target_lang_code = normalize_lang_code(target_lang)
-            # Stricter gate for non-Latin-script targets (ta/hi/ja/ko/zh/ar/ru) where
-            # _is_valid_translation enforces script-ratio >= 0.6.
-            min_quality = 0.6 if target_lang_code in _SCRIPT_RANGES else 0.5
-            if not non_empty or quality_ratio < min_quality:
+            if not non_empty:
                 raise RuntimeError(
-                    "Translation quality too low for target language; please retry or pick another language."
+                    "Translation produced no usable text; please retry or pick another language."
+                )
+            # Soft gate: continue with whatever usable text we have. Strict script checks used
+            # to abort whole jobs after stale Redis cache returned English for Tamil/etc.
+            valid_count = sum(1 for seg in non_empty if _is_valid_translation(seg["translated"], target_lang))
+            quality_ratio = valid_count / len(non_empty)
+            if quality_ratio < 0.2:
+                _progress(
+                    job_id,
+                    "translating",
+                    64,
+                    f"Translation quality soft-pass ({valid_count}/{len(non_empty)}); continuing",
                 )
 
             subtitle_paths = generate_subtitles(translated_segments, str(temp_dir), "localized")

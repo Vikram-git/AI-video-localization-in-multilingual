@@ -35,11 +35,39 @@ def compose_video(input_video: str, dubbed_audio: str, ass_subtitle: str, output
         base_args.extend(["-vf", ",".join(vf_args)])
 
     try:
-        run_ffmpeg(["-hwaccel", "videotoolbox", *base_args, "-c:v", "h264_videotoolbox", "-movflags", "+faststart", output_path])
+        run_ffmpeg(
+            [
+                "-hwaccel",
+                "videotoolbox",
+                *base_args,
+                "-c:v",
+                "h264_videotoolbox",
+                "-b:v",
+                "2M",
+                "-movflags",
+                "+faststart",
+                output_path,
+            ]
+        )
     except RuntimeError:
         try:
-            run_ffmpeg([*base_args, "-c:v", "libx264", "-preset", "veryfast", "-movflags", "+faststart", output_path])
+            run_ffmpeg(
+                [*base_args, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-movflags", "+faststart", output_path]
+            )
         except RuntimeError:
             fallback_args = [arg for arg in base_args if arg not in {"-vf", ",".join(vf_args)}]
-            run_ffmpeg([*fallback_args, "-c:v", "libx264", "-preset", "veryfast", "-movflags", "+faststart", output_path])
+            run_ffmpeg(
+                [
+                    *fallback_args,
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-crf",
+                    "28",
+                    "-movflags",
+                    "+faststart",
+                    output_path,
+                ]
+            )
     return output_path

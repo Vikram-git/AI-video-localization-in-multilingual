@@ -19,12 +19,15 @@ class Settings(BaseSettings):
     ollama_translation_model: str = Field(default="mistral:latest", alias="OLLAMA_TRANSLATION_MODEL")
     ollama_vision_model: str = Field(default="llava:latest", alias="OLLAMA_VISION_MODEL")
 
-    whisper_model: str = Field(default="medium", alias="WHISPER_MODEL")
+    whisper_model: str = Field(default="base", alias="WHISPER_MODEL")
     whisper_device: str = Field(default="cpu", alias="WHISPER_DEVICE")
     whisper_compute_type: str = Field(default="int8", alias="WHISPER_COMPUTE_TYPE")
 
     tts_model: str = Field(default="tts_models/multilingual/multi-dataset/xtts_v2", alias="TTS_MODEL")
     tamil_tts_model: str = Field(default="facebook/mms-tts-tam", alias="TAMIL_TTS_MODEL")
+    # Google Translate TTS is much faster than local XTTS on CPU Macs.
+    tts_prefer_google: bool = Field(default=True, alias="TTS_PREFER_GOOGLE")
+    tts_concurrency: int = Field(default=8, alias="TTS_CONCURRENCY")
 
     storage_provider: str = Field(default="minio", alias="STORAGE_PROVIDER")
     minio_endpoint: str = Field(alias="MINIO_ENDPOINT")

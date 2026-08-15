@@ -10,20 +10,34 @@ def normalize_video(input_path: str, output_path: str) -> str:
     if suffix and suffix not in SUPPORTED_EXTENSIONS:
         raise ValueError(f"Unsupported input extension: {suffix}")
 
+    # Cap at 1280px + ultrafast encode — enough for dubbing demos, much quicker than 1080p.
     common_args = [
         "-i",
         input_path,
         "-vf",
-        "scale='min(1920,iw)':-2:force_original_aspect_ratio=decrease",
+        "scale='min(1280,iw)':-2:force_original_aspect_ratio=decrease",
         "-c:a",
         "aac",
+        "-b:a",
+        "128k",
         "-movflags",
         "+faststart",
         output_path,
     ]
     try:
-        run_ffmpeg(["-hwaccel", "videotoolbox", *common_args[:-3], "-c:v", "h264_videotoolbox", *common_args[-3:]])
+        run_ffmpeg(
+            [
+                "-hwaccel",
+                "videotoolbox",
+                *common_args[:-3],
+                "-c:v",
+                "h264_videotoolbox",
+                "-b:v",
+                "2M",
+                *common_args[-3:],
+            ]
+        )
     except RuntimeError:
         # Fallback for Macs/environments where VideoToolbox path fails for specific inputs.
-        run_ffmpeg([*common_args[:-3], "-c:v", "libx264", "-preset", "veryfast", *common_args[-3:]])
+        run_ffmpeg([*common_args[:-3], "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", *common_args[-3:]])
     return output_path

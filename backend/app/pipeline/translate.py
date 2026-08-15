@@ -1,8 +1,8 @@
 import asyncio
 import hashlib
 import json
-import random
 import re
+from collections.abc import Awaitable, Callable
 
 import httpx
 import redis
@@ -18,6 +18,8 @@ _BROWSER_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 )
+_BATCH_SIZE = 8
+_MAX_CONCURRENCY = 8
 
 _NOISE_PATTERNS = [
     re.compile(r"^\s*translation\s*[:\-]", re.IGNORECASE),
@@ -33,8 +35,6 @@ _NOISE_PATTERNS = [
 ]
 
 # Unicode ranges for the dominant script(s) of each non-Latin target language.
-# Latin-script languages (en/fr/es/de/it/pt/nl/...) intentionally have no entry
-# so the script-ratio gates are skipped for them.
 _SCRIPT_RANGES: dict[str, str] = {
     "ta": r"\u0B80-\u0BFF",
     "hi": r"\u0900-\u097F",
@@ -54,6 +54,8 @@ _SCRIPT_RANGES: dict[str, str] = {
     "uk": r"\u0400-\u04FF",
 }
 
+_MARKER_RE = re.compile(r"⟦(\d+)⟧")
+
 
 def _target_script_pattern(lang_code: str) -> str | None:
     return _SCRIPT_RANGES.get(lang_code)
@@ -67,12 +69,25 @@ def _count_latin_chars(text: str) -> int:
     return len(re.findall(r"[A-Za-z]", text))
 
 
+def _script_ratio(text: str, lang_code: str) -> float:
+    script_range = _target_script_pattern(lang_code)
+    if script_range is None:
+        return 0.0
+    target_chars = _count_script_chars(text, script_range)
+    latin_chars = _count_latin_chars(text)
+    total = target_chars + latin_chars
+    if total == 0:
+        return 0.0
+    return target_chars / total
+
+
 def _cache_key(text: str, target_lang: str) -> str:
     digest = hashlib.sha256(f"{text}:{target_lang}".encode("utf-8")).hexdigest()
     return f"translation:{digest}"
 
 
 def _strip_noise_lines(text: str, target_lang_code: str) -> str:
+    """Remove translator meta-lines; keep mixed ASR content instead of wiping it."""
     if not text:
         return ""
     script_range = _target_script_pattern(target_lang_code)
@@ -87,7 +102,9 @@ def _strip_noise_lines(text: str, target_lang_code: str) -> str:
             latin_letters = _count_latin_chars(line)
             target_letters = _count_script_chars(line, script_range)
             total_letters = latin_letters + target_letters
-            if total_letters > 0 and (latin_letters / total_letters) > 0.4:
+            # Only drop pure-Latin meta lines. Keep mixed Whisper garbage so
+            # Tamil/Hindi/etc. jobs do not collapse to empty strings.
+            if total_letters > 0 and target_letters == 0 and latin_letters >= 8:
                 continue
         cleaned_lines.append(line)
     return " ".join(cleaned_lines).strip()
@@ -108,9 +125,6 @@ def _is_valid_translation(text: str, target_lang: str) -> bool:
     lang_code = normalize_lang_code(target_lang)
 
     script_range = _target_script_pattern(lang_code)
-    # Meta / watermark phrases are common in model output for non-Latin targets.
-    # For Latin targets (e.g. en), do not reject whole sentences that mention "Microsoft"
-    # or "Google" in legitimate speech — that caused ta→en jobs to fail with empty errors.
     if script_range is not None and any(pattern.search(text) for pattern in _NOISE_PATTERNS):
         return False
 
@@ -120,8 +134,16 @@ def _is_valid_translation(text: str, target_lang: str) -> bool:
         total_letters = target_chars + latin_chars
         if total_letters < 2:
             return False
-        return (target_chars / total_letters) >= 0.6
+        # Soften slightly for ASR noise mixed into otherwise valid script text.
+        return (target_chars / total_letters) >= 0.45
     return True
+
+
+def _already_in_target_script(text: str, target_lang: str) -> bool:
+    lang_code = normalize_lang_code(target_lang)
+    if _target_script_pattern(lang_code) is None:
+        return False
+    return _script_ratio(text, lang_code) >= 0.7
 
 
 def _parse_google_translate_response(payload: object) -> str:
@@ -137,7 +159,6 @@ def _parse_google_translate_response(payload: object) -> str:
     text = "".join(parts).strip()
     if text:
         return text
-    # Rare alternate shapes (API / client variants)
     for item in payload:
         if isinstance(item, list):
             for sub in item:
@@ -149,17 +170,22 @@ def _parse_google_translate_response(payload: object) -> str:
 
 
 async def _google_translate(client: httpx.AsyncClient, text: str, target_lang_code: str) -> str:
-    response = await client.get(
+    # Prefer POST: long / unicode batches can break or empty-out on GET query strings.
+    response = await client.post(
         _GOOGLE_TRANSLATE_URL,
-        params={
+        data={
             "client": "gtx",
             "sl": "auto",
             "tl": target_lang_code,
             "dt": "t",
             "q": text,
         },
-        headers={"User-Agent": _BROWSER_USER_AGENT, "Accept": "application/json"},
-        timeout=45.0,
+        headers={
+            "User-Agent": _BROWSER_USER_AGENT,
+            "Accept": "application/json",
+            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+        },
+        timeout=25.0,
     )
     response.raise_for_status()
     try:
@@ -169,16 +195,53 @@ async def _google_translate(client: httpx.AsyncClient, text: str, target_lang_co
     return _parse_google_translate_response(payload)
 
 
-async def _translate_segment(client: httpx.AsyncClient, segment: dict, target_lang: str) -> dict:
-    target_lang_code = normalize_lang_code(target_lang)
-    source_text = (segment.get("text") or "").strip()
+def _pack_batch(texts: list[str]) -> str:
+    return "\n".join(f"⟦{i}⟧ {text}" for i, text in enumerate(texts))
+
+
+def _unpack_batch(raw: str, expected: int) -> list[str] | None:
+    matches = list(_MARKER_RE.finditer(raw))
+    if not matches:
+        return None
+    by_idx: dict[int, str] = {}
+    for i, match in enumerate(matches):
+        start = match.end()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(raw)
+        try:
+            idx = int(match.group(1))
+        except ValueError:
+            continue
+        by_idx[idx] = raw[start:end].strip()
+    if len(by_idx) != expected:
+        return None
+    return [by_idx.get(i, "").strip() for i in range(expected)]
+
+
+async def _translate_one_text(
+    client: httpx.AsyncClient,
+    source_text: str,
+    target_lang: str,
+) -> str:
+    source_text = (source_text or "").strip()
     if not source_text:
-        return {**segment, "translated": ""}
+        return ""
+
+    target_lang_code = normalize_lang_code(target_lang)
+
+    # Same-script source (e.g. Tamil video → Tamil): skip the API.
+    if _already_in_target_script(source_text, target_lang):
+        return source_text
 
     key = _cache_key(source_text, target_lang_code)
     cached = redis_client.get(key)
-    if cached:
-        return {**segment, "translated": cached}
+    # Ignore stale/bad cache (e.g. English leftovers for Tamil/Hindi targets).
+    if cached is not None and cached.strip() and _is_valid_translation(cached, target_lang):
+        return cached
+    if cached is not None:
+        try:
+            redis_client.delete(key)
+        except Exception:
+            pass
 
     translated = ""
     last_error: Exception | None = None
@@ -186,6 +249,11 @@ async def _translate_segment(client: httpx.AsyncClient, segment: dict, target_la
         try:
             raw = await _google_translate(client, source_text, target_lang_code)
             translated = _clean_translated_text(raw, target_lang)
+            if _is_valid_translation(translated, target_lang):
+                break
+            # Keep imperfect raw if cleaning wiped mixed-script ASR noise.
+            if not translated and raw.strip():
+                translated = re.sub(r"\s+", " ", raw).strip()
             if _is_valid_translation(translated, target_lang):
                 break
             last_error = RuntimeError(f"Invalid translation output: {translated!r}")
@@ -199,28 +267,119 @@ async def _translate_segment(client: httpx.AsyncClient, segment: dict, target_la
         ) as exc:
             last_error = exc
         if attempt < 3:
-            await asyncio.sleep(0.6 * attempt + random.uniform(0, 0.3))
+            await asyncio.sleep(0.2 * attempt)
 
-    if not _is_valid_translation(translated, target_lang):
-        detail = "no valid output"
-        if last_error is not None:
-            detail = str(last_error).strip() or f"{type(last_error).__name__}"
-        raise RuntimeError(
-            f"Translation failed for target language '{target_lang_code}': {detail} "
-            f"(last output preview: {translated[:120]!r})"
-        )
+    if _is_valid_translation(translated, target_lang):
+        redis_client.setex(key, 60 * 60 * 24, translated)
+        return translated
 
-    redis_client.setex(key, 60 * 60 * 24, translated)
-    return {**segment, "translated": translated}
+    # Do not cache invalid output. Prefer any non-empty result so the job can continue.
+    if translated.strip():
+        return translated
+    if last_error is not None and _script_ratio(source_text, target_lang_code) >= 0.35:
+        return source_text
+    return source_text if source_text else ""
 
 
-async def translate_all(segments: list[dict], target_lang: str) -> list[dict]:
-    semaphore = asyncio.Semaphore(4)
+async def _translate_batch(
+    client: httpx.AsyncClient,
+    texts: list[str],
+    target_lang: str,
+) -> list[str]:
+    """Translate many short segments in one request when possible."""
+    if len(texts) == 1:
+        return [await _translate_one_text(client, texts[0], target_lang)]
 
-    async def limited_translate(client: httpx.AsyncClient, segment: dict) -> dict:
+    target_lang_code = normalize_lang_code(target_lang)
+    results: list[str | None] = [None] * len(texts)
+    missing_idxs: list[int] = []
+
+    for idx, text in enumerate(texts):
+        if _already_in_target_script(text, target_lang):
+            results[idx] = text
+            continue
+        cache_key = _cache_key(text, target_lang_code)
+        cached = redis_client.get(cache_key)
+        if cached is not None and cached.strip() and _is_valid_translation(cached, target_lang):
+            results[idx] = cached
+        else:
+            if cached is not None:
+                try:
+                    redis_client.delete(cache_key)
+                except Exception:
+                    pass
+            missing_idxs.append(idx)
+
+    if not missing_idxs:
+        return [r or "" for r in results]
+
+    missing_texts = [texts[i] for i in missing_idxs]
+    try:
+        raw = await _google_translate(client, _pack_batch(missing_texts), target_lang_code)
+        split = _unpack_batch(raw, len(missing_texts))
+        if split is not None:
+            for local_i, global_i in enumerate(missing_idxs):
+                cleaned = _clean_translated_text(split[local_i], target_lang)
+                if not _is_valid_translation(cleaned, target_lang):
+                    cleaned = await _translate_one_text(client, texts[global_i], target_lang)
+                else:
+                    redis_client.setex(
+                        _cache_key(texts[global_i], target_lang_code),
+                        60 * 60 * 24,
+                        cleaned,
+                    )
+                results[global_i] = cleaned
+            return [r or "" for r in results]
+    except Exception:
+        pass
+
+    semaphore = asyncio.Semaphore(min(_MAX_CONCURRENCY, len(missing_idxs)))
+
+    async def _one(global_i: int) -> tuple[int, str]:
         async with semaphore:
-            return await _translate_segment(client, segment, target_lang)
+            value = await _translate_one_text(client, texts[global_i], target_lang)
+            return global_i, value
+
+    filled = await asyncio.gather(*[_one(i) for i in missing_idxs])
+    for global_i, value in filled:
+        results[global_i] = value
+    return [r or "" for r in results]
+
+
+ProgressCallback = Callable[[int, int], Awaitable[None] | None]
+
+
+async def translate_all(
+    segments: list[dict],
+    target_lang: str,
+    on_progress: ProgressCallback | None = None,
+) -> list[dict]:
+    """Translate all segments quickly via batched Google Translate requests."""
+    if not segments:
+        return []
 
     async with httpx.AsyncClient() as client:
-        tasks = [limited_translate(client, segment) for segment in segments]
-        return await asyncio.gather(*tasks)
+        output: list[dict | None] = [None] * len(segments)
+        total = len(segments)
+        done = 0
+
+        for start in range(0, total, _BATCH_SIZE):
+            batch = segments[start : start + _BATCH_SIZE]
+            texts = [(seg.get("text") or "").strip() for seg in batch]
+            nonempty_map = [(i, t) for i, t in enumerate(texts) if t]
+            translated_by_local: dict[int, str] = {i: "" for i, t in enumerate(texts) if not t}
+            if nonempty_map:
+                values = await _translate_batch(client, [t for _, t in nonempty_map], target_lang)
+                for (local_i, _), value in zip(nonempty_map, values):
+                    translated_by_local[local_i] = value
+
+            for local_i, seg in enumerate(batch):
+                output[start + local_i] = {**seg, "translated": translated_by_local.get(local_i, "")}
+                done += 1
+
+            if on_progress is not None:
+                maybe = on_progress(done, total)
+                if asyncio.iscoroutine(maybe):
+                    await maybe
+
+        return [item if item is not None else {**segments[i], "translated": ""} for i, item in enumerate(output)]

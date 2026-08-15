@@ -1,0 +1,16 @@
+# Web image context is the repo root.
+.git
+**/.git
+**/.venv
+**/.venv*
+**/node_modules
+**/dist
+**/__pycache__
+**/.pytest_cache
+**/.expo
+apps/mobile
+backend
+*.log
+tmp
+coverage
+agent-transcripts

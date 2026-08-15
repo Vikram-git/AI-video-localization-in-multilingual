@@ -8,19 +8,18 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import httpx
 import numpy as np
 import torch
 from pydub import AudioSegment
-from TTS.api import TTS
 
 from app.config import get_settings
 from app.utils.language import normalize_lang_code
 
 settings = get_settings()
-tts_model = TTS(settings.tts_model)
 
 _BROWSER_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -33,13 +32,30 @@ _XTTS_KNOWN_MULTILING_LANGS: frozenset[str] = frozenset(
     {"en", "es", "fr", "de", "it", "pt", "pl", "tr", "ru", "nl", "cs", "ar", "zh-cn", "hu", "ko", "ja", "hi"}
 )
 
+_tts_model = None
+_tts_model_lock = threading.Lock()
 _tamil_mms_lock = threading.Lock()
 _tamil_mms_bundle: tuple[object, object] | None = None
 _MAX_SPEEDUP = 1.6
 _MIN_CLIP_MS = 250
 
 
+def _get_tts_model():
+    """Lazy-load Coqui XTTS only when needed (Google TTS is the fast default)."""
+    global _tts_model
+    if _tts_model is not None:
+        return _tts_model
+    with _tts_model_lock:
+        if _tts_model is not None:
+            return _tts_model
+        from TTS.api import TTS
+
+        _tts_model = TTS(settings.tts_model)
+        return _tts_model
+
+
 def _default_speaker() -> str | None:
+    tts_model = _get_tts_model()
     speakers = getattr(tts_model, "speakers", None)
     if isinstance(speakers, dict) and speakers:
         return str(next(iter(speakers.keys())))
@@ -67,18 +83,17 @@ def _default_speaker() -> str | None:
 
 def _supported_languages() -> set[str]:
     try:
-        langs = getattr(tts_model.synthesizer.tts_model.config, "languages", None)
+        langs = getattr(_get_tts_model().synthesizer.tts_model.config, "languages", None)
     except Exception:
         langs = None
     if isinstance(langs, (list, tuple, set)):
         inferred = {str(lang).lower() for lang in langs}
         if inferred:
             return inferred
-    # Avoid empty set: that used to make _xtts_lang_for() return any lang_code and break Tamil.
     return set(_XTTS_KNOWN_MULTILING_LANGS)
 
 
-def _chunk_text(text: str, max_len: int = 180) -> list[str]:
+def _chunk_text(text: str, max_len: int = 160) -> list[str]:
     normalized = re.sub(r"\s+", " ", text).strip()
     if not normalized:
         return []
@@ -121,33 +136,25 @@ def _build_google_tts_url(host: str, lang_code: str, chunk: str, client_marker: 
 
 
 def _fetch_google_chunk_mp3_bytes(lang_code: str, chunk: str) -> bytes:
-    """Translate TTS occasionally drops TLS connections; retries + urllib path improve reliability."""
+    """Fast Google Translate TTS with short retries."""
     clients = ("gtx", "tw-ob")
-    timeout_s = 45.0
+    timeout_s = 20.0
     last_err: Exception | None = None
-    attempts = len(_GOOGLE_TRANSLATE_HOSTS) * len(clients) * 2
-    for attempt in range(attempts):
+    # 4 attempts is enough; previous 8× retry loop added multi-second delays.
+    for attempt in range(4):
         host = _GOOGLE_TRANSLATE_HOSTS[attempt % len(_GOOGLE_TRANSLATE_HOSTS)]
-        client_marker = clients[(attempt // len(_GOOGLE_TRANSLATE_HOSTS)) % len(clients)]
+        client_marker = clients[attempt % len(clients)]
         url = _build_google_tts_url(host, lang_code, chunk, client_marker)
         try:
-            if attempt % 2 == 0:
-                req = urllib.request.Request(url, headers={"User-Agent": _BROWSER_USER_AGENT})
-                with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-                    data = resp.read()
-                if len(data) < 32:
-                    raise ValueError(f"unexpectedly small TTS response ({len(data)} bytes)")
-                return data
-            with httpx.Client(timeout=timeout_s, http2=False, follow_redirects=True, verify=True) as hclient:
-                response = hclient.get(url, headers={"User-Agent": _BROWSER_USER_AGENT})
-                response.raise_for_status()
-                body = response.content
-                if len(body) < 32:
-                    raise ValueError(f"unexpectedly small TTS response ({len(body)} bytes)")
-                return body
+            req = urllib.request.Request(url, headers={"User-Agent": _BROWSER_USER_AGENT})
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                data = resp.read()
+            if len(data) < 32:
+                raise ValueError(f"unexpectedly small TTS response ({len(data)} bytes)")
+            return data
         except Exception as exc:  # pragma: no cover — network-heavy
             last_err = exc
-            time.sleep(0.28 * (1 + (attempt % 4)))
+            time.sleep(0.12 * (1 + attempt))
             continue
     assert last_err is not None
     raise last_err
@@ -184,7 +191,7 @@ def _synthesize_mms_tamil_segment_audio(text: str) -> AudioSegment:
         samples = waveform.squeeze().float().cpu().numpy()
         pcm_i16 = np.clip(samples * 32767.0, -32768, 32767).astype(np.int16)
         seg = AudioSegment(pcm_i16.tobytes(), sample_width=2, frame_rate=sr, channels=1)
-        combined += seg + AudioSegment.silent(duration=80)
+        combined += seg + AudioSegment.silent(duration=40)
     return combined
 
 
@@ -199,7 +206,7 @@ def _synthesize_google_tts_segment_audio(text: str, lang_code: str) -> AudioSegm
             mp3_path = Path(tmpdir) / f"chunk-{index}.mp3"
             mp3_path.write_bytes(_fetch_google_chunk_mp3_bytes(lang_code, chunk))
             combined += AudioSegment.from_file(str(mp3_path), format="mp3")
-            combined += AudioSegment.silent(duration=80)
+            combined += AudioSegment.silent(duration=40)
     return combined
 
 
@@ -210,7 +217,7 @@ def _synthesize_xtts_segment_audio(text: str, lang_code: str) -> AudioSegment:
         speaker = _default_speaker()
         if speaker:
             kwargs["speaker"] = speaker
-        tts_model.tts_to_file(**kwargs)
+        _get_tts_model().tts_to_file(**kwargs)
         return AudioSegment.from_file(wav_path)
 
 
@@ -243,7 +250,6 @@ def _time_stretch(audio: AudioSegment, speed: float) -> AudioSegment:
             )
             return AudioSegment.from_file(out_path)
         except subprocess.CalledProcessError:
-            # As a last resort, hard-truncate to keep timing tight.
             return audio
 
 
@@ -265,9 +271,15 @@ def _fit_to_window(clip: AudioSegment, target_ms: int) -> AudioSegment:
 
 def _xtts_lang_for(lang_code: str) -> str | None:
     """Return the XTTS language code to use, or None if XTTS cannot serve this language."""
+    if settings.tts_prefer_google:
+        # Avoid loading XTTS just to introspect languages when Google is preferred.
+        if lang_code in _XTTS_KNOWN_MULTILING_LANGS:
+            return lang_code
+        if lang_code == "zh":
+            return "zh-cn"
+        return None
     supported = _supported_languages()
     if not supported:
-        # If we can't introspect the model, fall back to assuming the raw code works.
         return lang_code
     if lang_code in supported:
         return lang_code
@@ -277,6 +289,8 @@ def _xtts_lang_for(lang_code: str) -> str | None:
 
 
 def _should_use_google_tts(lang_code: str) -> bool:
+    if settings.tts_prefer_google:
+        return True
     return _xtts_lang_for(lang_code) is None
 
 
@@ -296,18 +310,13 @@ def _is_network_error(exc: Exception) -> bool:
         return True
     if isinstance(exc, (urllib.error.URLError, urllib.error.ContentTooShortError)):
         return True
-    # SSL EOF/transient teardown often surfaces nested under httpx / urllib wrappers.
     if _chain_contains_type(exc, ssl.SSLError):
         return True
     return False
 
 
 def resolve_tts_language(target_language: str) -> str:
-    """Validate that we can produce TTS for this language. Returns the canonical code.
-
-    Languages outside XTTS's supported set are routed to the Google TTS fallback,
-    so this function no longer raises for them.
-    """
+    """Validate that we can produce TTS for this language. Returns the canonical code."""
     lang_code = normalize_lang_code(target_language).lower()
     if _should_use_google_tts(lang_code):
         return lang_code
@@ -315,7 +324,6 @@ def resolve_tts_language(target_language: str) -> str:
 
 
 def _synthesize_segment(text: str, lang_code: str) -> AudioSegment:
-    # Preferred route by language support detection.
     prefer_google = _should_use_google_tts(lang_code)
     errors: list[Exception] = []
 
@@ -324,13 +332,11 @@ def _synthesize_segment(text: str, lang_code: str) -> AudioSegment:
             return _synthesize_google_tts_segment_audio(text, lang_code)
         except Exception as exc:
             errors.append(exc)
-        # Tamil is not in XTTS — use local MMS instead of a doomed XTTS attempt.
         if lang_code == "ta":
             try:
                 return _synthesize_mms_tamil_segment_audio(text)
             except Exception as mms_exc:
                 errors.append(mms_exc)
-        # If Google failed for a network/TLS reason and XTTS actually supports this code, try XTTS.
         xtts_lang = _xtts_lang_for(lang_code)
         if xtts_lang is not None and errors and _is_network_error(errors[0]):
             try:
@@ -342,7 +348,6 @@ def _synthesize_segment(text: str, lang_code: str) -> AudioSegment:
             f"{'; '.join(str(e) for e in errors)}"
         ) from errors[-1]
 
-    # XTTS first for supported languages; fall back to Google only if XTTS fails.
     xtts_lang = _xtts_lang_for(lang_code) or lang_code
     try:
         return _synthesize_xtts_segment_audio(text, xtts_lang)
@@ -371,6 +376,7 @@ def synthesize_tts_aligned(
     total_ms = max(int(total_duration_seconds * 1000), int(max(seg.get("end", 0) for seg in segments) * 1000))
     master = AudioSegment.silent(duration=total_ms)
 
+    jobs: list[tuple[int, int, str]] = []
     for seg in segments:
         translated = (seg.get("translated") or "").strip()
         if not translated:
@@ -378,17 +384,28 @@ def synthesize_tts_aligned(
         start_ms = max(int(float(seg.get("start", 0)) * 1000), 0)
         end_ms = max(int(float(seg.get("end", start_ms / 1000)) * 1000), start_ms + _MIN_CLIP_MS)
         window_ms = max(end_ms - start_ms, _MIN_CLIP_MS)
+        jobs.append((start_ms, window_ms, translated))
 
-        try:
-            clip = _synthesize_segment(translated, lang_code)
-        except Exception as exc:
-            raise RuntimeError(
-                f"TTS synthesis failed for segment starting at {start_ms / 1000:.2f}s in '{lang_code}': {exc}"
-            ) from exc
+    if not jobs:
+        master.export(output_path, format="wav")
+        return output_path
 
+    workers = max(1, min(int(settings.tts_concurrency), len(jobs)))
+
+    def _job(item: tuple[int, int, str]) -> tuple[int, AudioSegment]:
+        start_ms, window_ms, text = item
+        clip = _synthesize_segment(text, lang_code)
         clip = clip.set_frame_rate(16000).set_channels(1)
-        fitted = _fit_to_window(clip, window_ms)
-        master = master.overlay(fitted, position=start_ms)
+        return start_ms, _fit_to_window(clip, window_ms)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(_job, job) for job in jobs]
+        for future in as_completed(futures):
+            try:
+                start_ms, fitted = future.result()
+            except Exception as exc:
+                raise RuntimeError(f"TTS synthesis failed for language '{lang_code}': {exc}") from exc
+            master = master.overlay(fitted, position=start_ms)
 
     master.export(output_path, format="wav")
     return output_path

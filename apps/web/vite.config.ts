@@ -6,6 +6,8 @@ export default defineConfig({
   server: {
     host: true,
     port: 5173,
+    // true = allow Cloudflare / Dev Tunnel hostnames (Vite blocks unknown Host headers).
+    allowedHosts: true,
     // Same-origin /api proxy so Dev Tunnels only need to forward 5173.
     proxy: {
       "/api": {
