@@ -1,13 +1,12 @@
 import { PageHeader } from "../components/layout/PageHeader";
 import { VideoUploader } from "../components/upload/VideoUploader";
+import { useI18n } from "../i18n/useI18n";
 
 export function HomePage() {
+  const t = useI18n((s) => s.t);
   return (
     <div className="page-shell">
-      <PageHeader
-        title="Localize a video"
-        description="Upload a video, choose a target language, and we'll handle transcription, translation, dubbing, and composition automatically."
-      />
+      <PageHeader title={t("upload.title")} description={t("upload.description")} />
 
       <VideoUploader />
 

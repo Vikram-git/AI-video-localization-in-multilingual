@@ -72,6 +72,19 @@ export function useSubtitleSocket(params: Params) {
     [sendJson]
   );
 
+  const disconnect = useCallback(() => {
+    closedIntentional.current = true;
+    if (pingRef.current) {
+      window.clearInterval(pingRef.current);
+      pingRef.current = null;
+    }
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+    setConnectionStatus("closed");
+  }, []);
+
   useEffect(() => {
     closedIntentional.current = false;
     let cancelled = false;
@@ -159,5 +172,5 @@ export function useSubtitleSocket(params: Params) {
     };
   }, [addParticipant, addSubtitle, navigate, onSignal, participantId, removeParticipant, roomId, sendJoin, sendJson, setParticipantMuted, wsUrl]);
 
-  return { sendAudioChunk, sendJoin, sendLangChange, sendMuteChange, sendSignal, connectionStatus };
+  return { sendAudioChunk, sendJoin, sendLangChange, sendMuteChange, sendSignal, disconnect, connectionStatus };
 }

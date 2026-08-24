@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@linguavid/shared": "file:../../shared",
+    "@tanstack/react-query": "^5.52.1",
     "axios": "^1.7.3",
     "framer-motion": "^11.3.19",
     "motion-dom": "^11.18.1",

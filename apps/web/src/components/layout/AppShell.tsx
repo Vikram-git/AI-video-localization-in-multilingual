@@ -4,6 +4,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { ThemeToggle } from "../ui/ThemeToggle";
+import { useI18n } from "../../i18n/useI18n";
 
 interface NavItem {
   to: string;
@@ -12,10 +13,10 @@ interface NavItem {
   end?: boolean;
 }
 
-const navItems: NavItem[] = [
+const navItemDefs: Array<Omit<NavItem, "label"> & { key: "upload" | "jobs" | "call" | "settings" }> = [
   {
     to: "/upload",
-    label: "Upload",
+    key: "upload",
     end: true,
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5">
@@ -26,7 +27,7 @@ const navItems: NavItem[] = [
   },
   {
     to: "/dashboard",
-    label: "Jobs",
+    key: "jobs",
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5">
         <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
@@ -36,7 +37,7 @@ const navItems: NavItem[] = [
   },
   {
     to: "/call",
-    label: "Call",
+    key: "call",
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5">
         <path
@@ -49,7 +50,7 @@ const navItems: NavItem[] = [
   },
   {
     to: "/settings",
-    label: "Settings",
+    key: "settings",
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5">
         <circle cx="12" cy="12" r="3" />
@@ -68,6 +69,8 @@ interface Props {
 }
 
 export function AppShell({ children }: Props) {
+  const t = useI18n((s) => s.t);
+  const navItems: NavItem[] = navItemDefs.map((item) => ({ ...item, label: t(`nav.${item.key}`) }));
   const [mobileOpen, setMobileOpen] = useState(false);
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);

@@ -80,11 +80,14 @@ async def get_room_by_code(session: AsyncSession, room_code: str) -> CallRoom | 
     return result.scalar_one_or_none()
 
 
-async def join_room(session: AsyncSession, room: CallRoom, user: User, display_name: str, subtitle_lang: str) -> CallParticipant:
+async def join_room(
+    session: AsyncSession, room: CallRoom, user: User | None, display_name: str, subtitle_lang: str
+) -> CallParticipant:
+    fallback = (user.name or user.email) if user else "Guest"
     participant = CallParticipant(
         room_id=room.id,
-        user_id=user.id,
-        display_name=display_name.strip() or (user.name or user.email),
+        user_id=user.id if user else None,
+        display_name=display_name.strip() or fallback,
         subtitle_lang=subtitle_lang.lower(),
     )
     room.status = CallRoomStatus.active

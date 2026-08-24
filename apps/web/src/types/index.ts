@@ -12,6 +12,9 @@ export interface Job {
   output_url?: string;
   srt_url?: string;
   vtt_url?: string;
+  original_audio_url?: string;
+  translation_provider?: string;
+  billed_seconds?: number;
   error_message?: string;
   processing_time_seconds?: number;
   created_at: string;
@@ -21,6 +24,14 @@ export interface User {
   id: string;
   email: string;
   name?: string;
+  plan?: string;
+  locale?: string;
+  region?: string;
+  email_verified?: boolean;
+  minutes_used_month?: number;
+  minutes_quota?: number;
+  minutes_remaining?: number;
+  do_not_train?: boolean;
 }
 
 export interface SubtitleEvent {

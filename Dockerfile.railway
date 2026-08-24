@@ -1,0 +1,31 @@
+# syntax=docker/dockerfile:1
+
+FROM node:20-alpine AS web
+WORKDIR /web
+COPY apps/web /web
+COPY shared /shared
+RUN node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); if (p.dependencies) delete p.dependencies['@linguavid/shared']; fs.writeFileSync('package.json', JSON.stringify(p, null, 2));" \
+    && npm install --include=dev --legacy-peer-deps \
+    && npx vite build
+
+FROM python:3.11-slim
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY backend/requirements.railway.txt /tmp/requirements.railway.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.railway.txt
+
+COPY backend/ /app/
+COPY deploy/railway-start.sh /app/railway-start.sh
+COPY --from=web /web/dist /app/web_dist
+RUN chmod +x /app/railway-start.sh
+
+ENV PYTHONUNBUFFERED=1
+ENV TEMP_DIR=/tmp/linguavid
+EXPOSE 8000
+
+CMD ["/app/railway-start.sh"]

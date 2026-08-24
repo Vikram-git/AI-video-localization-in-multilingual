@@ -1,10 +1,11 @@
-import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
-import { getJob } from "../api/jobs";
+import { cancelJob, getJob, retryJob } from "../api/jobs";
 import { StageTimeline } from "../components/jobs/StageTimeline";
+import { ScriptEditor } from "../components/jobs/ScriptEditor";
 import { PageHeader } from "../components/layout/PageHeader";
-import { VideoPlayer } from "../components/player/VideoPlayer";
+import { ComparePlayer } from "../components/player/ComparePlayer";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Card, CardHeader } from "../components/ui/Card";
@@ -42,8 +43,10 @@ function statusVariant(status: Job["status"]) {
 
 export function JobDetailPage() {
   const { id } = useParams();
+  const queryClient = useQueryClient();
   const upsertJob = useJobStore((s) => s.upsertJob);
   const job = useJobStore((s) => s.jobs.find((j) => j.id === id));
+  const [actionError, setActionError] = useState<string | null>(null);
   useJobProgress(id);
 
   const query = useQuery({
@@ -61,6 +64,28 @@ export function JobDetailPage() {
     if (query.data) upsertJob(query.data);
   }, [query.data, upsertJob]);
 
+  const retryMutation = useMutation({
+    mutationFn: () => retryJob(id || ""),
+    onSuccess: (data) => {
+      setActionError(null);
+      upsertJob(data);
+      queryClient.setQueryData(["job", id], data);
+      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+    },
+    onError: () => setActionError("Could not retry this job. Make sure the API and Celery worker are running.")
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: () => cancelJob(id || ""),
+    onSuccess: (data) => {
+      setActionError(null);
+      upsertJob(data);
+      queryClient.setQueryData(["job", id], data);
+      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+    },
+    onError: () => setActionError("Could not cancel this job.")
+  });
+
   if (!job) {
     return (
       <div className="page-shell">
@@ -74,9 +99,14 @@ export function JobDetailPage() {
   }
 
   const isCompleted = job.status === "completed" && Boolean(job.output_url);
+  const isCancelled = job.status === "failed" && job.error_message === "Cancelled by user";
+  const canRetry = job.status === "failed";
+  const canCancel = job.status === "queued" || job.status === "processing";
   const outputHref = mediaHref(job.output_url);
   const srtHref = mediaHref(job.srt_url);
   const vttHref = mediaHref(job.vtt_url);
+  const originalHref = mediaHref(job.input_url);
+  const originalAudioHref = mediaHref(job.original_audio_url);
 
   return (
     <div className="page-shell">
@@ -93,8 +123,8 @@ export function JobDetailPage() {
         title={
           <span className="flex flex-wrap items-center gap-3">
             <span className="line-clamp-1 break-all">{job.source_filename}</span>
-            <Badge variant={statusVariant(job.status)} dot>
-              <span className="capitalize">{job.status}</span>
+            <Badge variant={isCancelled ? "neutral" : statusVariant(job.status)} dot>
+              <span className="capitalize">{isCancelled ? "cancelled" : job.status}</span>
             </Badge>
           </span>
         }
@@ -105,27 +135,52 @@ export function JobDetailPage() {
           </span>
         }
         action={
-          <Link to="/dashboard">
-            <Button variant="secondary" size="sm">
-              All jobs
-            </Button>
-          </Link>
+          <>
+            {canRetry && (
+              <Button size="sm" onClick={() => retryMutation.mutate()} loading={retryMutation.isPending}>
+                Retry job
+              </Button>
+            )}
+            {canCancel && (
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => cancelMutation.mutate()}
+                loading={cancelMutation.isPending}
+              >
+                Cancel
+              </Button>
+            )}
+            <Link to="/dashboard">
+              <Button variant="secondary" size="sm">
+                All jobs
+              </Button>
+            </Link>
+          </>
         }
       />
+
+      {actionError && (
+        <p className="mb-4 rounded-lg border border-danger-500/30 bg-danger-50 px-3 py-2 text-sm text-danger-600 dark:bg-danger-500/10">
+          {actionError}
+        </p>
+      )}
 
       <div className="grid gap-5 lg:grid-cols-[1.5fr_1fr]">
         <div className="space-y-5">
           {isCompleted ? (
-            <Card padded={false} className="overflow-hidden">
-              <VideoPlayer sourceUrl={outputHref} />
+            <Card padded={false} className="overflow-hidden p-3">
+              <ComparePlayer originalUrl={originalHref} dubbedUrl={outputHref} />
             </Card>
           ) : (
             <Card>
               <CardHeader
-                title={job.status === "failed" ? "Job failed" : "Working on your video"}
+                title={isCancelled ? "Job cancelled" : job.status === "failed" ? "Job failed" : "Working on your video"}
                 description={
-                  job.status === "failed"
-                    ? "We couldn't finish this job. Review the error and try again."
+                  isCancelled
+                    ? "This job was stopped. Retry it to run the pipeline again."
+                    : job.status === "failed"
+                    ? "We couldn't finish this job. Review the error and retry."
                     : "This page updates live. The localized video will appear here when the job completes."
                 }
               />
@@ -155,6 +210,8 @@ export function JobDetailPage() {
             <CardHeader title="Pipeline" description="Each stage runs in sequence." />
             <StageTimeline job={job} />
           </Card>
+
+          <ScriptEditor jobId={job.id} enabled={job.status === "completed" || job.status === "failed"} />
         </div>
 
         <aside className="space-y-5">
@@ -165,6 +222,7 @@ export function JobDetailPage() {
                 {outputHref && <DownloadLink href={outputHref} label="Localized video" sublabel="MP4" />}
                 {srtHref && <DownloadLink href={srtHref} label="Subtitles" sublabel="SRT" />}
                 {vttHref && <DownloadLink href={vttHref} label="Subtitles" sublabel="VTT" />}
+                {originalAudioHref && <DownloadLink href={originalAudioHref} label="Original audio" sublabel="WAV" />}
               </div>
             ) : (
               <p className="text-sm text-text-muted">Downloads will be available once the job finishes.</p>

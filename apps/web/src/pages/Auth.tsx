@@ -1,7 +1,7 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Link, useNavigate } from "react-router-dom";
-import { login } from "../api/auth";
+import { login, getPublicConfig } from "../api/auth";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { Input } from "../components/ui/Input";
@@ -16,15 +16,22 @@ export function AuthPage() {
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [demoEnabled, setDemoEnabled] = useState(import.meta.env.DEV);
   const setAuth = useAuthStore((s) => s.setAuth);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    void getPublicConfig()
+      .then((config) => setDemoEnabled(Boolean(config.demo_mode)))
+      .catch(() => setDemoEnabled(import.meta.env.DEV));
+  }, []);
 
   const signIn = async (nextEmail: string, nextPassword: string) => {
     setErrorMessage(null);
     setSubmitting(true);
     try {
       const data = await login(nextEmail, nextPassword);
-      setAuth(data.access_token, data.user);
+      setAuth(data.access_token, data.user, data.refresh_token);
       navigate("/dashboard");
     } catch {
       setErrorMessage("Invalid email or password.");
@@ -138,20 +145,24 @@ export function AuthPage() {
               {submitting ? "Signing in..." : "Sign in"}
             </Button>
 
-            <Button
-              type="button"
-              variant="secondary"
-              className="w-full"
-              disabled={submitting}
-              onClick={fillDemoAndSignIn}
-            >
-              Auto-fill demo
-            </Button>
+            {demoEnabled && (
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full"
+                disabled={submitting}
+                onClick={fillDemoAndSignIn}
+              >
+                Auto-fill demo
+              </Button>
+            )}
           </form>
 
-          <p className="mt-3 text-center text-xs text-text-muted">
-            Demo: {DEMO_CREDENTIALS.email} / {DEMO_CREDENTIALS.password}
-          </p>
+          {demoEnabled && (
+            <p className="mt-3 text-center text-xs text-text-muted">
+              Demo: {DEMO_CREDENTIALS.email} / {DEMO_CREDENTIALS.password}
+            </p>
+          )}
 
           <div className="mt-5 text-center text-sm text-text-muted">
             New here?{" "}

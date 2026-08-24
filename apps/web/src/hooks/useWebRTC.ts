@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getPublicConfig } from "../api/auth";
 import { useCallStore } from "../stores/callStore";
 
 interface UseWebRTCParams {
@@ -12,12 +13,21 @@ export function useWebRTC({ localParticipantId, localStream, sendSignal }: UseWe
   const [connectionState, setConnectionState] = useState<"connecting" | "connected" | "disconnected">("connecting");
   const setParticipantStream = useCallStore((s) => s.setParticipantStream);
 
-  const rtcConfig = useMemo(
-    () => ({
-      iceServers: [{ urls: import.meta.env.VITE_STUN_SERVER ?? "stun:stun.l.google.com:19302" }],
-    }),
-    []
-  );
+  const [iceServers, setIceServers] = useState<RTCIceServer[]>([
+    { urls: import.meta.env.VITE_STUN_SERVER ?? "stun:stun.l.google.com:19302" }
+  ]);
+
+  useEffect(() => {
+    void getPublicConfig()
+      .then((config) => {
+        if (Array.isArray(config.ice_servers) && config.ice_servers.length) {
+          setIceServers(config.ice_servers as RTCIceServer[]);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const rtcConfig = useMemo(() => ({ iceServers }), [iceServers]);
 
   const ensurePeer = useCallback(
     async (targetId: string, initiator: boolean) => {

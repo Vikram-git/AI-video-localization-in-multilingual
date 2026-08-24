@@ -13,6 +13,7 @@ from botocore.client import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.config import get_settings
+from app.utils.signing import with_media_signature
 
 settings = get_settings()
 
@@ -48,6 +49,9 @@ class StorageService:
                 # MinIO may be down; local fallback still works for uploads/downloads.
                 return
         except BotoCoreError:
+            return
+
+        if not settings.allow_public_object_reads:
             return
 
         # Local/dev convenience: allow anonymous GetObject so players/download links work.
@@ -111,13 +115,14 @@ class StorageService:
             ExpiresIn=expires_seconds,
         )
 
-    def get_presigned_get_url(self, key: str, expires_seconds: int = 3600) -> str:
+    def get_presigned_get_url(self, key: str, expires_seconds: int | None = None) -> str:
+        ttl = expires_seconds or settings.signed_url_ttl_seconds
         if self.local_file_path(key).exists():
-            return f"{settings.api_prefix}/upload/local-file/{key}"
+            return with_media_signature(f"{settings.api_prefix}/upload/local-file/{key}", key)
         return self.client.generate_presigned_url(
             "get_object",
             Params={"Bucket": self.bucket, "Key": key},
-            ExpiresIn=expires_seconds,
+            ExpiresIn=ttl,
         )
 
     def create_multipart_upload(self, key: str, content_type: str) -> str:
@@ -194,9 +199,14 @@ class StorageService:
     def public_url(self, key: str) -> str:
         # Always serve through the API so browsers (and Dev Tunnels) never hit private MinIO URLs.
         if (self.local_files_root / key).exists():
-            return f"{settings.api_prefix}/upload/local-file/{key}"
-        return f"{settings.api_prefix}/upload/object/{key}"
+            path = f"{settings.api_prefix}/upload/local-file/{key}"
+        else:
+            path = f"{settings.api_prefix}/upload/object/{key}"
+        return with_media_signature(path, key)
 
+    def accessible_url(self, stored_url: str | None) -> str | None:
+        if not stored_url:
+            return None
     def accessible_url(self, stored_url: str | None) -> str | None:
         if not stored_url:
             return None

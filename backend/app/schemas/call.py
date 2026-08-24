@@ -9,6 +9,13 @@ from app.models.call import CallRoomStatus
 class CallRoomCreateResponse(BaseModel):
     room_id: uuid.UUID
     room_code: str
+    join_path: str
+
+
+class CallRoomPreview(BaseModel):
+    room_code: str
+    status: CallRoomStatus
+    join_path: str
 
 
 class CallJoinRequest(BaseModel):

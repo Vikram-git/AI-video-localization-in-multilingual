@@ -53,9 +53,9 @@ function Hero({ reduced }: { reduced: boolean }) {
             <Link to="/register">
               <Button size="lg">Start free</Button>
             </Link>
-            <Link to="/auth">
+            <Link to="/pricing">
               <Button size="lg" variant="secondary">
-                Sign in
+                See pricing
               </Button>
             </Link>
           </motion.div>

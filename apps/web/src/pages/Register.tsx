@@ -8,12 +8,14 @@ import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
 import { authCardVariants, mainPageVariants, staggerContainer, staggerItem } from "../motion/variants";
 import { useAuthStore } from "../stores/authStore";
+import { useI18n } from "../i18n/useI18n";
 
 export function RegisterPage() {
   const reduced = useReducedMotion() ?? false;
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const setAuth = useAuthStore((s) => s.setAuth);
@@ -24,8 +26,11 @@ export function RegisterPage() {
     setErrorMessage(null);
     setSubmitting(true);
     try {
-      const data = await register(email, password, name || undefined);
-      setAuth(data.access_token, data.user);
+      const data = await register(email, password, name || undefined, {
+        accepted_terms: acceptedTerms,
+        locale: useI18n.getState().locale
+      });
+      setAuth(data.access_token, data.user, data.refresh_token);
       navigate("/upload");
     } catch {
       setErrorMessage("Unable to create account. Try a different email.");
@@ -130,13 +135,34 @@ export function RegisterPage() {
               />
             </div>
 
+            <div className="flex items-start gap-2 text-sm text-text">
+              <input
+                id="terms"
+                type="checkbox"
+                className="mt-1"
+                checked={acceptedTerms}
+                onChange={(e) => setAcceptedTerms(e.target.checked)}
+                required
+              />
+              <label htmlFor="terms">
+                I agree to the{" "}
+                <Link to="/legal/terms" className="text-brand-600 hover:underline">
+                  Terms of Service
+                </Link>{" "}
+                and{" "}
+                <Link to="/legal/privacy" className="text-brand-600 hover:underline">
+                  Privacy Policy
+                </Link>
+              </label>
+            </div>
+
             {errorMessage && (
               <div className="rounded-lg border border-danger-500/30 bg-danger-50 px-3 py-2 text-sm text-danger-600 dark:bg-danger-500/10">
                 {errorMessage}
               </div>
             )}
 
-            <Button type="submit" className="w-full" loading={submitting}>
+            <Button type="submit" className="w-full" loading={submitting} disabled={!acceptedTerms}>
               {submitting ? "Creating account..." : "Create account"}
             </Button>
           </form>

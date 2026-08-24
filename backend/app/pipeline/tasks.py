@@ -8,24 +8,43 @@ from pathlib import Path
 
 import httpx
 from celery import Task
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import SessionLocal
+from app.models.account import GlossaryEntry
 from app.models.job import Job, JobStatus
+from app.models.user import User
 from app.pipeline.compose import compose_video
+from app.pipeline.lipsync import apply_lipsync
 from app.pipeline.normalize import normalize_video
+from app.pipeline.providers.translation import licensed_provider_name
 from app.pipeline.subtitles import generate_subtitles
 from app.pipeline.transcribe import transcribe_parallel
 from app.pipeline.translate import _is_valid_translation, translate_all
 from app.pipeline.tts import resolve_tts_language, synthesize_tts_aligned
-from app.services.job_service import mark_job_completed, mark_job_failed, update_job_progress
+from app.services.billing_service import add_usage, ensure_usage_period, remaining_minutes
+from app.services.job_service import (
+    CANCELLED_MESSAGE,
+    is_cancelled,
+    mark_job_completed,
+    mark_job_failed,
+    save_job_segments,
+    update_job_progress,
+)
 from app.services.storage_service import storage_service
+from app.services.webhook_service import dispatch_job_event
 from app.utils.ffmpeg import ensure_dir, run_ffmpeg
+from app.utils.plans import get_plan
 from app.utils.progress import publish_progress
 from celery_worker import celery_app
 
 settings = get_settings()
+
+
+class JobCancelled(RuntimeError):
+    """Raised when the user cancels a job that is already running."""
 
 
 def _progress(job_id: str, stage: str, percent: int, message: str) -> None:
@@ -82,75 +101,195 @@ async def _get_job(session: AsyncSession, job_id: str) -> Job:
     return job
 
 
-async def _run_pipeline_async(job_id: str, video_url: str, target_lang: str, options: dict) -> None:
+async def _abort_if_cancelled(session: AsyncSession, job: Job) -> None:
+    await session.refresh(job)
+    if is_cancelled(job):
+        raise JobCancelled(CANCELLED_MESSAGE)
+
+
+async def _glossary_terms(session: AsyncSession, job: Job) -> list[tuple[str, str]]:
+    raw_id = (job.options or {}).get("glossary_id")
+    if not raw_id:
+        return []
+    try:
+        glossary_id = uuid.UUID(str(raw_id))
+    except ValueError:
+        return []
+    result = await session.execute(select(GlossaryEntry).where(GlossaryEntry.glossary_id == glossary_id))
+    return [(entry.source_term, entry.target_term) for entry in result.scalars().all() if entry.source_term]
+
+
+async def _enforce_quota(session: AsyncSession, job: Job, duration_seconds: float) -> None:
+    user = await session.get(User, job.user_id)
+    if not user:
+        return
+    user = await ensure_usage_period(session, user)
+    remaining = remaining_minutes(user) * 60.0
+    if duration_seconds > remaining + 1:
+        raise RuntimeError("This video is longer than your remaining monthly minutes. Upgrade to continue.")
+    job.duration_seconds = duration_seconds
+
+
+async def _finish_media(
+    session: AsyncSession,
+    job: Job,
+    job_id: str,
+    normalized_path: str,
+    audio_path: str,
+    dubbed_path: str,
+    translated_segments: list[dict],
+    options: dict,
+    started_at: float,
+    temp_dir: Path,
+) -> None:
+    user = await session.get(User, job.user_id)
+    plan = get_plan(getattr(user, "plan", None) if user else None)
+    watermark = options.get("watermark")
+    if watermark is None:
+        watermark = plan.watermark
+    compose_input = normalized_path
+    if options.get("lip_sync") and plan.lip_sync:
+        _progress(job_id, "lipsync", 88, "Aligning picture to dubbed speech")
+        lipsync_path = str(temp_dir / "lipsync.mp4")
+        result = apply_lipsync(normalized_path, dubbed_path, lipsync_path)
+        compose_input = result["path"]
+        options = {**options, "lipsync_status": result["status"]}
+        job.options = options
+
+    subtitle_paths = generate_subtitles(translated_segments, str(temp_dir), "localized")
+    final_path = str(temp_dir / "final_localized.mp4")
+    compose_video(
+        compose_input,
+        dubbed_path,
+        subtitle_paths["ass"],
+        final_path,
+        burn_subtitles=options.get("subtitle_burn", True),
+        keep_original_audio=options.get("keep_original_audio", False),
+        watermark=bool(watermark),
+        loudness_normalize=options.get("loudness_normalize", True),
+    )
+    await update_job_progress(session, job, "composing", 95)
+    _progress(job_id, "composing", 95, "Composed final localized video")
+
+    output_key = f"outputs/{job_id}/final_localized.mp4"
+    srt_key = f"outputs/{job_id}/localized.srt"
+    vtt_key = f"outputs/{job_id}/localized.vtt"
+    original_key = f"outputs/{job_id}/original.wav"
+    output_url = storage_service.upload_file(final_path, output_key)
+    srt_url = storage_service.upload_file(subtitle_paths["srt"], srt_key)
+    vtt_url = storage_service.upload_file(subtitle_paths["vtt"], vtt_key)
+    original_audio_url = storage_service.upload_file(audio_path, original_key)
+    elapsed = time.perf_counter() - started_at
+    billed = float(job.duration_seconds or 0)
+    await _abort_if_cancelled(session, job)
+    await mark_job_completed(
+        session,
+        job,
+        output_url=output_url,
+        srt_url=srt_url,
+        vtt_url=vtt_url,
+        elapsed=elapsed,
+        original_audio_url=original_audio_url,
+        translation_provider=licensed_provider_name() or "google_gtx",
+        billed_seconds=billed,
+        segments=translated_segments,
+    )
+    if user:
+        await add_usage(session, user, billed)
+    await dispatch_job_event(session, job, "job.completed")
+    publish_progress(
+        job_id,
+        {
+            "type": "completed",
+            "output_url": output_url,
+            "srt_url": srt_url,
+            "vtt_url": vtt_url,
+            "processing_time": round(elapsed, 2),
+        },
+    )
+
+
+async def _run_pipeline_async(job_id: str, video_url: str, target_lang: str, options: dict, rerender: bool = False) -> None:
     started_at = time.perf_counter()
     temp_dir = ensure_dir(Path(settings.temp_dir) / job_id)
     input_path = str(temp_dir / "input.mp4")
     normalized_path = str(temp_dir / "normalized.mp4")
     audio_path = str(temp_dir / "audio.wav")
     dubbed_path = str(temp_dir / "dubbed.wav")
-    final_path = str(temp_dir / "final_localized.mp4")
 
     async with SessionLocal() as session:
         job = await _get_job(session, job_id)
         try:
+            await _abort_if_cancelled(session, job)
             await update_job_progress(session, job, "processing", 2, JobStatus.processing)
             _progress(job_id, "normalizing", 5, "Downloading source video")
             _download_file(video_url, input_path)
+            await _abort_if_cancelled(session, job)
 
             normalize_video(input_path, normalized_path)
             await update_job_progress(session, job, "normalizing", 15)
             _progress(job_id, "normalizing", 15, "Video normalization completed")
+            await _abort_if_cancelled(session, job)
 
             _extract_audio(normalized_path, audio_path)
-            await update_job_progress(session, job, "transcribing", 25)
-            _progress(job_id, "transcribing", 25, "Audio extracted")
-            # Run transcription in a worker thread and enforce an upper bound to avoid endless "processing".
-            segments = await asyncio.wait_for(asyncio.to_thread(transcribe_parallel, audio_path), timeout=20 * 60)
-            if not segments:
-                raise RuntimeError("No speech was detected in the uploaded video audio. Try a clearer clip or disable voice dubbing.")
-            await update_job_progress(session, job, "transcribing", 45)
-            _progress(job_id, "transcribing", 45, f"Transcribed {len(segments)} segments")
+            video_duration = _probe_video_duration_seconds(normalized_path)
+            await _enforce_quota(session, job, video_duration)
 
-            await update_job_progress(session, job, "translating", 48)
-            _progress(job_id, "translating", 48, f"Translating {len(segments)} segments")
-
-            async def _on_translate_progress(done: int, total: int) -> None:
-                # Map translation progress into 48 → 64.
-                percent = 48 + int((done / max(total, 1)) * 16)
-                await update_job_progress(session, job, "translating", percent)
-                _progress(job_id, "translating", percent, f"Translated {done}/{total} segments")
-
-            translated_segments = await translate_all(
-                segments,
-                target_lang=target_lang,
-                on_progress=_on_translate_progress,
-            )
-
-            non_empty = [seg for seg in translated_segments if (seg.get("translated") or "").strip()]
-            if not non_empty:
-                raise RuntimeError(
-                    "Translation produced no usable text; please retry or pick another language."
+            if rerender and job.segments:
+                translated_segments = list(job.segments)
+                await update_job_progress(session, job, "editing", 50)
+                _progress(job_id, "editing", 50, "Re-rendering from edited script")
+            else:
+                await update_job_progress(session, job, "transcribing", 25)
+                _progress(job_id, "transcribing", 25, "Audio extracted")
+                segments, detected_lang = await asyncio.wait_for(
+                    asyncio.to_thread(transcribe_parallel, audio_path), timeout=20 * 60
                 )
-            # Soft gate: continue with whatever usable text we have. Strict script checks used
-            # to abort whole jobs after stale Redis cache returned English for Tamil/etc.
-            valid_count = sum(1 for seg in non_empty if _is_valid_translation(seg["translated"], target_lang))
-            quality_ratio = valid_count / len(non_empty)
-            if quality_ratio < 0.2:
-                _progress(
-                    job_id,
-                    "translating",
-                    64,
-                    f"Translation quality soft-pass ({valid_count}/{len(non_empty)}); continuing",
+                if detected_lang:
+                    job.source_language = detected_lang
+                if not segments:
+                    raise RuntimeError(
+                        "No speech was detected in the uploaded video audio. Try a clearer clip or disable voice dubbing."
+                    )
+                await update_job_progress(session, job, "transcribing", 45)
+                _progress(job_id, "transcribing", 45, f"Transcribed {len(segments)} segments")
+                await _abort_if_cancelled(session, job)
+
+                await update_job_progress(session, job, "translating", 48)
+                _progress(job_id, "translating", 48, f"Translating {len(segments)} segments")
+
+                async def _on_translate_progress(done: int, total: int) -> None:
+                    percent = 48 + int((done / max(total, 1)) * 16)
+                    await update_job_progress(session, job, "translating", percent)
+                    _progress(job_id, "translating", percent, f"Translated {done}/{total} segments")
+
+                glossary_terms = await _glossary_terms(session, job)
+                translated_segments = await translate_all(
+                    segments,
+                    target_lang=target_lang,
+                    on_progress=_on_translate_progress,
+                    glossary_terms=glossary_terms,
                 )
 
-            subtitle_paths = generate_subtitles(translated_segments, str(temp_dir), "localized")
-            await update_job_progress(session, job, "translating", 65)
-            _progress(job_id, "translating", 65, "Translation complete")
+                non_empty = [seg for seg in translated_segments if (seg.get("translated") or "").strip()]
+                if not non_empty:
+                    raise RuntimeError("Translation produced no usable text; please retry or pick another language.")
+                valid_count = sum(1 for seg in non_empty if _is_valid_translation(seg["translated"], target_lang))
+                quality_ratio = valid_count / len(non_empty)
+                if quality_ratio < 0.2:
+                    _progress(
+                        job_id,
+                        "translating",
+                        64,
+                        f"Translation quality soft-pass ({valid_count}/{len(non_empty)}); continuing",
+                    )
+                await save_job_segments(session, job, translated_segments)
+                await update_job_progress(session, job, "translating", 65)
+                _progress(job_id, "translating", 65, "Translation complete")
+                await _abort_if_cancelled(session, job)
 
             if options.get("voice_dubbing", True):
                 resolve_tts_language(target_lang)
-                video_duration = _probe_video_duration_seconds(normalized_path)
                 if video_duration <= 0:
                     video_duration = max((seg.get("end", 0.0) for seg in translated_segments), default=0.0)
                 synthesize_tts_aligned(
@@ -163,53 +302,44 @@ async def _run_pipeline_async(job_id: str, video_url: str, target_lang: str, opt
                 dubbed_path = audio_path
             await update_job_progress(session, job, "synthesizing", 82)
             _progress(job_id, "synthesizing", 82, "Voice synthesis complete")
+            await _abort_if_cancelled(session, job)
 
-            compose_video(
-                normalized_path,
-                dubbed_path,
-                subtitle_paths["ass"],
-                final_path,
-                burn_subtitles=options.get("subtitle_burn", True),
-            )
-            await update_job_progress(session, job, "composing", 95)
-            _progress(job_id, "composing", 95, "Composed final localized video")
-
-            output_key = f"outputs/{job_id}/final_localized.mp4"
-            srt_key = f"outputs/{job_id}/localized.srt"
-            vtt_key = f"outputs/{job_id}/localized.vtt"
-            output_url = storage_service.upload_file(final_path, output_key)
-            srt_url = storage_service.upload_file(subtitle_paths["srt"], srt_key)
-            vtt_url = storage_service.upload_file(subtitle_paths["vtt"], vtt_key)
-
-            elapsed = time.perf_counter() - started_at
-            await mark_job_completed(session, job, output_url=output_url, srt_url=srt_url, vtt_url=vtt_url, elapsed=elapsed)
-            publish_progress(
+            await _finish_media(
+                session,
+                job,
                 job_id,
-                {
-                    "type": "completed",
-                    "output_url": output_url,
-                    "srt_url": srt_url,
-                    "vtt_url": vtt_url,
-                    "processing_time": round(elapsed, 2),
-                },
+                normalized_path,
+                audio_path,
+                dubbed_path,
+                translated_segments,
+                options,
+                started_at,
+                temp_dir,
             )
+        except JobCancelled:
+            publish_progress(job_id, {"type": "error", "message": CANCELLED_MESSAGE})
+            return
         except httpx.ReadTimeout as exc:
             msg = "Translation request timed out. Please retry; if it persists, try a shorter clip."
             await mark_job_failed(session, job, msg)
+            await dispatch_job_event(session, job, "job.failed")
             publish_progress(job_id, {"type": "error", "message": msg})
             raise RuntimeError(msg) from exc
         except httpx.ConnectError as exc:
-            msg = "Cannot reach Google Translate. Check your internet connection and try again."
+            msg = "Cannot reach the translation provider. Check your internet connection and try again."
             await mark_job_failed(session, job, msg)
+            await dispatch_job_event(session, job, "job.failed")
             publish_progress(job_id, {"type": "error", "message": msg})
             raise RuntimeError(msg) from exc
         except httpx.HTTPError as exc:
-            msg = f"Translation HTTP request failed: {exc}"
+            msg = "Translation HTTP request failed. Please retry."
             await mark_job_failed(session, job, msg)
+            await dispatch_job_event(session, job, "job.failed")
             publish_progress(job_id, {"type": "error", "message": msg})
             raise RuntimeError(msg) from exc
         except Exception as exc:
             await mark_job_failed(session, job, str(exc))
+            await dispatch_job_event(session, job, "job.failed")
             publish_progress(job_id, {"type": "error", "message": str(exc)})
             raise
         finally:
@@ -219,3 +349,10 @@ async def _run_pipeline_async(job_id: str, video_url: str, target_lang: str, opt
 @celery_app.task(bind=True, name="pipeline.run")
 def run_pipeline(self: Task, job_id: str, video_url: str, target_lang: str, options: dict) -> None:
     asyncio.run(_run_pipeline_async(job_id=job_id, video_url=video_url, target_lang=target_lang, options=options))
+
+
+@celery_app.task(bind=True, name="pipeline.rerender")
+def rerender_pipeline(self: Task, job_id: str, video_url: str, target_lang: str, options: dict) -> None:
+    asyncio.run(
+        _run_pipeline_async(job_id=job_id, video_url=video_url, target_lang=target_lang, options=options, rerender=True)
+    )

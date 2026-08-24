@@ -9,7 +9,18 @@ from app.pipeline.realtime import broadcaster, translator, vad
 from app.services.call_service import get_participant_state, redis_client
 
 settings = get_settings()
-model = WhisperModel(settings.whisper_model, device=settings.whisper_device, compute_type=settings.whisper_compute_type)
+_model: WhisperModel | None = None
+
+
+def _whisper() -> WhisperModel:
+    global _model
+    if _model is None:
+        _model = WhisperModel(
+            settings.whisper_model,
+            device=settings.whisper_device,
+            compute_type=settings.whisper_compute_type,
+        )
+    return _model
 
 
 async def process_chunk(audio_bytes: bytes, participant_id: str, room_id: str) -> None:
@@ -33,7 +44,7 @@ async def process_chunk(audio_bytes: bytes, participant_id: str, room_id: str) -
     source_lang = await redis_client.get(f"call:{room_id}:speaker_lang:{participant_id}")
 
     try:
-        segments, info = model.transcribe(
+        segments, info = _whisper().transcribe(
             str(wav_path),
             beam_size=settings.whisper_beam_size,
             language=source_lang or None,

@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -8,6 +8,7 @@ from app.config import get_settings
 from app.deps import get_current_user
 from app.models.user import User
 from app.services.storage_service import storage_service
+from app.utils.signing import verify_media_signature
 
 router = APIRouter(prefix="/upload", tags=["upload"])
 settings = get_settings()
@@ -100,7 +101,16 @@ async def upload_local_part(upload_id: str, part_number: int, request: Request) 
 
 
 @router.get("/local-file/{object_key:path}")
-async def get_local_file(object_key: str) -> FileResponse:
+async def get_local_file(
+    object_key: str,
+    exp: str | None = Query(default=None),
+    sig: str | None = Query(default=None),
+) -> FileResponse:
+    if not verify_media_signature(object_key, exp, sig):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error": "Forbidden", "detail": "Media link expired or invalid", "code": "MEDIA_SIGNATURE_INVALID"},
+        )
     file_path = storage_service.local_file_path(object_key)
     if not file_path.exists():
         raise HTTPException(
@@ -111,8 +121,17 @@ async def get_local_file(object_key: str) -> FileResponse:
 
 
 @router.get("/object/{object_key:path}")
-async def get_stored_object(object_key: str) -> StreamingResponse:
+async def get_stored_object(
+    object_key: str,
+    exp: str | None = Query(default=None),
+    sig: str | None = Query(default=None),
+) -> StreamingResponse:
     """Stream a stored object from local disk or MinIO (tunnel/browser safe)."""
+    if not verify_media_signature(object_key, exp, sig):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error": "Forbidden", "detail": "Media link expired or invalid", "code": "MEDIA_SIGNATURE_INVALID"},
+        )
     try:
         body = storage_service.open_object(object_key)
     except Exception as exc:

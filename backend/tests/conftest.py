@@ -31,7 +31,11 @@ def fake_user():
         id=uuid.uuid4(),
         email="tester@example.com",
         name="Tester",
+        plan="creator",
+        locale="en",
+        minutes_used_month=0,
         created_at=datetime.now(timezone.utc),
+        deleted_at=None,
     )
 
 

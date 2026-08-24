@@ -5,12 +5,13 @@ import { languages } from "@linguavid/shared";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
-import { Input } from "../components/ui/Input";
 import { Label } from "../components/ui/Label";
 import { Select } from "../components/ui/Select";
 
+import { InviteLink } from "../components/call/InviteLink";
 import { VideoTile } from "../components/call/VideoTile";
 import { useCallStore } from "../stores/callStore";
+import { useAuthStore } from "../stores/authStore";
 import { useSubtitleSocket } from "../hooks/useSubtitleSocket";
 import { useAudioCapture } from "../hooks/useAudioCapture";
 import { useWebRTC } from "../hooks/useWebRTC";
@@ -61,9 +62,9 @@ export default function CallRoomPage() {
   const setParticipantCamera = useCallStore((s) => s.setParticipantCamera);
   const subtitlesEnabled = useCallStore((s) => s.subtitlesEnabled);
   const toggleSubtitles = useCallStore((s) => s.toggleSubtitles);
-  // subtitlesEnabled is consumed in render; toggleSubtitlesEnabled isn't needed.
-
-  const [wsReady, setWsReady] = useState(false);
+  const endCall = useCallStore((s) => s.endCall);
+  const signedIn = Boolean(useAuthStore((s) => s.token));
+  const localStreamRef = useRef<MediaStream | null>(null);
 
   useEffect(() => {
     if (!joinState || !roomIdStr) return;
@@ -98,7 +99,11 @@ export default function CallRoomPage() {
     navigator.mediaDevices
       .getUserMedia({ video: true, audio: true })
       .then((stream) => {
-        if (cancelled) return;
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        localStreamRef.current = stream;
         setLocalStream(stream);
       })
       .catch(() => {
@@ -106,6 +111,8 @@ export default function CallRoomPage() {
       });
     return () => {
       cancelled = true;
+      localStreamRef.current?.getTracks().forEach((track) => track.stop());
+      localStreamRef.current = null;
     };
   }, [roomIdStr]);
 
@@ -113,7 +120,7 @@ export default function CallRoomPage() {
     null
   );
 
-  const { sendAudioChunk, sendSignal, sendLangChange, sendMuteChange, connectionStatus } = useSubtitleSocket({
+  const { sendAudioChunk, sendSignal, sendLangChange, sendMuteChange, disconnect, connectionStatus } = useSubtitleSocket({
     roomId: joinState?.room_id ?? "",
     token: token ?? "",
     participantId: participantId ?? "",
@@ -124,7 +131,7 @@ export default function CallRoomPage() {
     }
   });
 
-  const { connectionState, closeAll, onSignal } = useWebRTC({
+  const { connectionState, closeAll, onSignal, connectToParticipant } = useWebRTC({
     localParticipantId: participantId ?? "",
     localStream,
     sendSignal: sendSignal as any,
@@ -134,11 +141,41 @@ export default function CallRoomPage() {
     webrtcOnSignalRef.current = onSignal;
   }, [onSignal]);
 
+  useEffect(() => {
+    return () => {
+      closeAll();
+    };
+  }, [closeAll]);
+
   const { muted, cameraOff, toggleMute, toggleCamera } = useCallControls(localStream);
 
   useAudioCapture(localStream, (wav) => sendAudioChunk(wav), !muted);
 
+  const leaveCall = () => {
+    disconnect();
+    closeAll();
+    localStreamRef.current?.getTracks().forEach((track) => track.stop());
+    localStreamRef.current = null;
+    setLocalStream(null);
+    if (roomIdStr) sessionStorage.removeItem(`call_join:${roomIdStr}`);
+    if (participantId) sessionStorage.removeItem(`call_local_added:${participantId}`);
+    endCall();
+    navigate(signedIn ? "/call" : "/");
+  };
+
   const participants = Array.from(participantsMap.values());
+  const remoteIds = participants
+    .map((person) => person.id)
+    .filter((id) => id !== participantId)
+    .sort()
+    .join(",");
+
+  useEffect(() => {
+    if (!participantId || !localStream || !remoteIds) return;
+    for (const remoteId of remoteIds.split(",")) {
+      if (participantId < remoteId) void connectToParticipant(remoteId);
+    }
+  }, [connectToParticipant, localStream, participantId, remoteIds]);
 
   useEffect(() => {
     if (!participantId || !localStream) return;
@@ -168,25 +205,33 @@ export default function CallRoomPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-bg text-text">
-      <div className="flex items-center justify-between border-b border-border px-4 py-3">
-        <div className="flex flex-col">
+        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+        <div className="flex min-w-0 flex-col">
           <div className="text-sm font-medium">Call Room</div>
           <div className="text-xs text-text-muted">
-            Room code: {roomCode} · WS: {connectionStatus}
+            Room code: {roomCode} · WS: {connectionStatus} · Peer: {connectionState}
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {roomCode ? <InviteLink roomCode={roomCode} compact /> : null}
           <Badge variant="brand" dot>
             Subtitles {subtitlesEnabled ? "On" : "Off"}
           </Badge>
-          <Link to="/dashboard">
-            <Button variant="secondary">Back</Button>
-          </Link>
+          <Button variant="danger" onClick={leaveCall}>
+            Leave call
+          </Button>
         </div>
       </div>
 
       <div className="flex-1 p-4">
+        {participants.filter((person) => person.id !== participantId).length === 0 && roomCode ? (
+          <Card className="mb-3 max-w-2xl">
+            <InviteLink roomCode={roomCode} />
+            <p className="mt-2 text-xs text-text-muted">Waiting for the other person to open this link and join.</p>
+          </Card>
+        ) : null}
+
         <div className="grid gap-3 md:grid-cols-2">
           {participants.map((p) => (
             <div key={p.id} className="h-[420px]">
@@ -266,13 +311,8 @@ export default function CallRoomPage() {
             </Select>
           </div>
 
-          <Button
-            variant="danger"
-            onClick={() => {
-              navigate("/dashboard");
-            }}
-          >
-            End
+          <Button variant="danger" onClick={leaveCall}>
+            Leave call
           </Button>
         </div>
       </div>

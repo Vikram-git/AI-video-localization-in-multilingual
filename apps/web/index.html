@@ -26,6 +26,9 @@
           }
           var isDark = nextStored === "dark";
           if (isDark) document.documentElement.classList.add("dark");
+          var locale = localStorage.getItem("voiceversa_locale") || "en";
+          document.documentElement.lang = locale;
+          document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
         } catch (e) {}
       })();
     </script>

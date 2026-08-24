@@ -10,21 +10,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_db
-from app.models.call import CallParticipant, CallRoom
+from app.models.call import CallParticipant, CallRoom, CallRoomStatus
 from app.models.user import User
-from app.pipeline.realtime.audio_processor import process_chunk
 from app.schemas.call import (
     CallJoinRequest,
     CallJoinResponse,
     CallRoomCreateResponse,
+    CallRoomPreview,
     CallRoomRead,
     CallTranscriptRead,
 )
-from app.services.auth_service import create_access_token
+from app.services.auth_service import create_access_token, create_call_token
 from app.services.call_service import (
     create_room,
     end_room,
+    get_participant_state,
     get_room_by_code,
+    get_room_participant_ids,
     join_room,
     list_transcripts,
     manager,
@@ -32,7 +34,7 @@ from app.services.call_service import (
     update_participant_lang,
     update_participant_muted,
 )
-from app.deps import get_current_user
+from app.deps import get_current_user, get_current_user_optional
 
 router = APIRouter(prefix="/call", tags=["call"])
 settings = get_settings()
@@ -44,7 +46,36 @@ async def create_call_room(
     user: User = Depends(get_current_user),
 ) -> CallRoomCreateResponse:
     room = await create_room(db, user)
-    return CallRoomCreateResponse(room_id=room.id, room_code=room.room_code)
+    return CallRoomCreateResponse(
+        room_id=room.id,
+        room_code=room.room_code,
+        join_path=f"/join/{room.room_code}",
+    )
+
+
+@router.get("/ice-servers")
+async def ice_servers(_: User = Depends(get_current_user)) -> dict:
+    servers = [{"urls": settings.stun_server}]
+    if settings.turn_server:
+        servers.append(
+            {
+                "urls": settings.turn_server,
+                "username": settings.turn_username,
+                "credential": settings.turn_credential,
+            }
+        )
+    return {"ice_servers": servers}
+
+
+@router.get("/rooms/{code}/preview", response_model=CallRoomPreview)
+async def preview_call_room(code: str, db: AsyncSession = Depends(get_db)) -> CallRoomPreview:
+    room = await get_room_by_code(db, code.upper())
+    if not room:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "Not Found", "detail": "Room not found", "code": "CALL_ROOM_NOT_FOUND"},
+        )
+    return CallRoomPreview(room_code=room.room_code, status=room.status, join_path=f"/join/{room.room_code}")
 
 
 @router.get("/rooms/{code}", response_model=CallRoomRead)
@@ -67,7 +98,7 @@ async def join_call_room(
     code: str,
     payload: CallJoinRequest,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User | None = Depends(get_current_user_optional),
 ) -> CallJoinResponse:
     room = await get_room_by_code(db, code.upper())
     if not room:
@@ -75,8 +106,13 @@ async def join_call_room(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": "Not Found", "detail": "Room not found", "code": "CALL_ROOM_NOT_FOUND"},
         )
+    if room.status == CallRoomStatus.ended:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail={"error": "Call ended", "detail": "This call has already ended.", "code": "CALL_ROOM_ENDED"},
+        )
     participant = await join_room(db, room, user, payload.display_name, payload.subtitle_lang)
-    token = create_access_token(str(user.id))
+    token = create_access_token(str(user.id)) if user else create_call_token(str(participant.id), str(room.id))
     return CallJoinResponse(
         participant_id=participant.id,
         token=token,
@@ -132,11 +168,27 @@ async def call_ws(websocket: WebSocket, room_id: str, token: str | None = None, 
 
     await manager.connect(room_id, participant_id, websocket)
     try:
-        await manager.broadcast_to_room(room_id, {"type": "participant_joined", "participant_id": participant_id}, exclude_id=participant_id)
+        for other_id in await get_room_participant_ids(room_id):
+            if other_id == participant_id:
+                continue
+            state = await get_participant_state(room_id, other_id)
+            await websocket.send_json(
+                {
+                    "type": "participant_joined",
+                    "participant_id": other_id,
+                    "display_name": state.get("display_name") or "Participant",
+                    "subtitle_lang": state.get("subtitle_lang") or "english",
+                }
+            )
+        await manager.broadcast_to_room(
+            room_id, {"type": "participant_joined", "participant_id": participant_id}, exclude_id=participant_id
+        )
         while True:
             message = await websocket.receive()
 
             if message.get("bytes") is not None:
+                from app.pipeline.realtime.audio_processor import process_chunk
+
                 audio_bytes = message["bytes"]
                 asyncio.create_task(process_chunk(audio_bytes, participant_id=participant_id, room_id=room_id))
                 continue

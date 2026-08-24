@@ -1,4 +1,3 @@
-# Web image context is the repo root.
 .git
 **/.git
 **/.venv
@@ -9,7 +8,8 @@
 **/.pytest_cache
 **/.expo
 apps/mobile
-backend
+backend/.venv
+backend/tests
 *.log
 tmp
 coverage

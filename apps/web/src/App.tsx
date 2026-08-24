@@ -1,7 +1,7 @@
 import type { FC, JSX, ReactNode } from "react";
 import { useEffect } from "react";
 import type { RouteProps } from "react-router-dom";
-import { Navigate, Route as RouterRoute, Routes as RouterRoutes } from "react-router-dom";
+import { Navigate, Route as RouterRoute, Routes as RouterRoutes, useParams } from "react-router-dom";
 
 /** Narrow JSX typing mismatch between react-router-dom and @types/react in this workspace. */
 const Routes = RouterRoutes as FC<{ children?: ReactNode }>;
@@ -16,9 +16,31 @@ import { JobDetailPage } from "./pages/JobDetail";
 import { LandingPage } from "./pages/Landing";
 import CallRoomPage from "./pages/CallRoom";
 import CallLobbyPage from "./pages/CallLobby";
+import CallJoinPage from "./pages/CallJoin";
+import { CookieBanner } from "./components/CookieBanner";
+import { AcceptableUsePage, CookiesPage, DpaPage, PrivacyPage, TermsPage } from "./pages/Legal";
+import { PricingPage } from "./pages/Pricing";
 import { RegisterPage } from "./pages/Register";
 import { SettingsPage } from "./pages/Settings";
+import { applyDocumentLocale, readStoredLocale } from "./i18n";
 import { useAuthStore } from "./stores/authStore";
+
+function CallRoomGate({ children }: { children: JSX.Element }) {
+  const token = useAuthStore((s) => s.token);
+  const hydrated = useAuthStore((s) => s.hydrated);
+  const { roomId } = useParams();
+  if (!hydrated) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-bg text-sm text-text-muted">
+        Restoring session…
+      </div>
+    );
+  }
+  const hasJoin = Boolean(roomId && sessionStorage.getItem(`call_join:${roomId}`));
+  if (!token && !hasJoin) return <Navigate to="/" replace />;
+  if (token) return <AppShell>{children}</AppShell>;
+  return children;
+}
 
 function ProtectedRoute({ children }: { children: JSX.Element }) {
   const token = useAuthStore((s) => s.token);
@@ -61,12 +83,66 @@ export default function App() {
   const hydrate = useAuthStore((s) => s.hydrate);
 
   useEffect(() => {
+    try {
+      applyDocumentLocale(readStoredLocale());
+    } catch {
+      applyDocumentLocale("en");
+    }
     void hydrate();
   }, [hydrate]);
 
   return (
+    <>
     <Routes>
       <Route path="/" element={<LandingGate />} />
+      <Route
+        path="/pricing"
+        element={
+          <PublicRoute>
+            <PricingPage />
+          </PublicRoute>
+        }
+      />
+      <Route
+        path="/legal/terms"
+        element={
+          <PublicRoute>
+            <TermsPage />
+          </PublicRoute>
+        }
+      />
+      <Route
+        path="/legal/privacy"
+        element={
+          <PublicRoute>
+            <PrivacyPage />
+          </PublicRoute>
+        }
+      />
+      <Route
+        path="/legal/dpa"
+        element={
+          <PublicRoute>
+            <DpaPage />
+          </PublicRoute>
+        }
+      />
+      <Route
+        path="/legal/cookies"
+        element={
+          <PublicRoute>
+            <CookiesPage />
+          </PublicRoute>
+        }
+      />
+      <Route
+        path="/legal/acceptable-use"
+        element={
+          <PublicRoute>
+            <AcceptableUsePage />
+          </PublicRoute>
+        }
+      />
       <Route
         path="/upload"
         element={
@@ -108,11 +184,19 @@ export default function App() {
         }
       />
       <Route
+        path="/join/:code"
+        element={
+          <PublicRoute>
+            <CallJoinPage />
+          </PublicRoute>
+        }
+      />
+      <Route
         path="/call/:roomId"
         element={
-          <ProtectedRoute>
+          <CallRoomGate>
             <CallRoomPage />
-          </ProtectedRoute>
+          </CallRoomGate>
         }
       />
       <Route
@@ -132,5 +216,7 @@ export default function App() {
         }
       />
     </Routes>
+    <CookieBanner />
+    </>
   );
 }

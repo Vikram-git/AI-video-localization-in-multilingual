@@ -27,6 +27,7 @@ export default function UploadTab() {
   const [error, setError] = useState<string | null>(null);
   const [burnSubs, setBurnSubs] = useState(true);
   const [voiceDub, setVoiceDub] = useState(true);
+  const [lipSync, setLipSync] = useState(false);
 
   const canSubmit = !!asset && !uploading && !submitting;
 
@@ -50,7 +51,7 @@ export default function UploadTab() {
           subtitle_burn: burnSubs,
           subtitle_format: "srt",
           voice_dubbing: voiceDub,
-          lip_sync: false
+          lip_sync: lipSync
         }
       });
 
@@ -103,6 +104,7 @@ export default function UploadTab() {
           <View className="gap-2">
             <Switch label="Burn subtitles" description="Embed translated captions into frames." value={burnSubs} onValueChange={setBurnSubs} />
             <Switch label="Voice dubbing" description="Generate a localized voice track." value={voiceDub} onValueChange={setVoiceDub} />
+            <Switch label="Lip-sync" description="Align picture timing to the dubbed voice." value={lipSync} onValueChange={setLipSync} />
           </View>
         </Card>
       </View>
