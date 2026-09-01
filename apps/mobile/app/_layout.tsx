@@ -62,6 +62,8 @@ export default function RootLayout() {
         <Stack.Screen name="auth/login" options={{ title: "Sign in", headerShown: false }} />
         <Stack.Screen name="auth/register" options={{ title: "Create account", headerShown: false }} />
         <Stack.Screen name="job/[id]" options={{ title: "Job" }} />
+        <Stack.Screen name="join/[code]" options={{ title: "Join call" }} />
+        <Stack.Screen name="call/[roomId]" options={{ headerShown: false, animation: "fade" }} />
       </Stack>
     </SafeAreaProvider>
   );

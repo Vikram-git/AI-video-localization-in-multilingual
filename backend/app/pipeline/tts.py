@@ -210,13 +210,39 @@ def _synthesize_google_tts_segment_audio(text: str, lang_code: str) -> AudioSegm
     return combined
 
 
-def _synthesize_xtts_segment_audio(text: str, lang_code: str) -> AudioSegment:
+def _pick_speaker_for_gender(voice_gender: str | None) -> str | None:
+    if not voice_gender or voice_gender not in {"male", "female"}:
+        return _default_speaker()
+    try:
+        speaker_manager = _get_tts_model().synthesizer.tts_model.speaker_manager
+        name_to_id = getattr(speaker_manager, "name_to_id", None) or {}
+        for name in name_to_id:
+            lowered = str(name).lower()
+            if voice_gender == "female" and any(token in lowered for token in ("female", "woman", "girl")):
+                return str(name)
+            if voice_gender == "male" and any(token in lowered for token in ("male", "man", "boy")):
+                return str(name)
+    except Exception:
+        pass
+    return _default_speaker()
+
+
+def _synthesize_xtts_segment_audio(
+    text: str,
+    lang_code: str,
+    *,
+    speaker_wav: str | None = None,
+    voice_gender: str | None = None,
+) -> AudioSegment:
     with tempfile.TemporaryDirectory(prefix="linguavid-xtts-seg-") as tmpdir:
         wav_path = str(Path(tmpdir) / "segment.wav")
         kwargs = {"text": text, "language": lang_code, "file_path": wav_path, "split_sentences": True}
-        speaker = _default_speaker()
-        if speaker:
-            kwargs["speaker"] = speaker
+        if speaker_wav and Path(speaker_wav).is_file():
+            kwargs["speaker_wav"] = speaker_wav
+        else:
+            speaker = _pick_speaker_for_gender(voice_gender)
+            if speaker:
+                kwargs["speaker"] = speaker
         _get_tts_model().tts_to_file(**kwargs)
         return AudioSegment.from_file(wav_path)
 
@@ -271,7 +297,7 @@ def _fit_to_window(clip: AudioSegment, target_ms: int) -> AudioSegment:
 
 def _xtts_lang_for(lang_code: str) -> str | None:
     """Return the XTTS language code to use, or None if XTTS cannot serve this language."""
-    if settings.tts_prefer_google:
+    if settings.effective_tts_prefer_google:
         # Avoid loading XTTS just to introspect languages when Google is preferred.
         if lang_code in _XTTS_KNOWN_MULTILING_LANGS:
             return lang_code
@@ -289,7 +315,7 @@ def _xtts_lang_for(lang_code: str) -> str | None:
 
 
 def _should_use_google_tts(lang_code: str) -> bool:
-    if settings.tts_prefer_google:
+    if settings.effective_tts_prefer_google:
         return True
     return _xtts_lang_for(lang_code) is None
 
@@ -323,7 +349,13 @@ def resolve_tts_language(target_language: str) -> str:
     return _xtts_lang_for(lang_code) or lang_code
 
 
-def _synthesize_segment(text: str, lang_code: str) -> AudioSegment:
+def _synthesize_segment(
+    text: str,
+    lang_code: str,
+    *,
+    speaker_wav: str | None = None,
+    voice_gender: str | None = None,
+) -> AudioSegment:
     prefer_google = _should_use_google_tts(lang_code)
     errors: list[Exception] = []
 
@@ -340,7 +372,9 @@ def _synthesize_segment(text: str, lang_code: str) -> AudioSegment:
         xtts_lang = _xtts_lang_for(lang_code)
         if xtts_lang is not None and errors and _is_network_error(errors[0]):
             try:
-                return _synthesize_xtts_segment_audio(text, xtts_lang)
+                return _synthesize_xtts_segment_audio(
+                    text, xtts_lang, speaker_wav=speaker_wav, voice_gender=voice_gender
+                )
             except Exception as exc:
                 errors.append(exc)
         raise RuntimeError(
@@ -350,7 +384,9 @@ def _synthesize_segment(text: str, lang_code: str) -> AudioSegment:
 
     xtts_lang = _xtts_lang_for(lang_code) or lang_code
     try:
-        return _synthesize_xtts_segment_audio(text, xtts_lang)
+        return _synthesize_xtts_segment_audio(
+            text, xtts_lang, speaker_wav=speaker_wav, voice_gender=voice_gender
+        )
     except Exception as exc:
         errors.append(exc)
         try:
@@ -368,6 +404,9 @@ def synthesize_tts_aligned(
     target_language: str,
     output_path: str,
     total_duration_seconds: float,
+    *,
+    speaker_wav: str | None = None,
+    voice_gender: str | None = None,
 ) -> str:
     lang_code = resolve_tts_language(target_language)
     if not segments:
@@ -394,7 +433,9 @@ def synthesize_tts_aligned(
 
     def _job(item: tuple[int, int, str]) -> tuple[int, AudioSegment]:
         start_ms, window_ms, text = item
-        clip = _synthesize_segment(text, lang_code)
+        clip = _synthesize_segment(
+            text, lang_code, speaker_wav=speaker_wav, voice_gender=voice_gender
+        )
         clip = clip.set_frame_rate(16000).set_channels(1)
         return start_ms, _fit_to_window(clip, window_ms)
 

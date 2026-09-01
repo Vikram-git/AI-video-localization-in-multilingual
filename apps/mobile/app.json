@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "VoxShift",
+    "name": "Voice Versa",
     "slug": "voxshift",
     "version": "1.0.0",
     "orientation": "default",
@@ -10,8 +10,32 @@
       "expo-router",
       "expo-document-picker",
       "expo-font",
-      "expo-video"
+      "expo-video",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Voice Versa to use your camera for live calls.",
+          "microphonePermission": "Allow Voice Versa to use your microphone for live calls.",
+          "recordAudioAndroid": true
+        }
+      ]
     ],
+    "ios": {
+      "infoPlist": {
+        "NSCameraUsageDescription": "Voice Versa uses your camera so the other person can see you on a live call.",
+        "NSMicrophoneUsageDescription": "Voice Versa uses your microphone so the other person can hear you on a live call."
+      }
+    },
+    "android": {
+      "permissions": [
+        "CAMERA",
+        "RECORD_AUDIO",
+        "ACCESS_NETWORK_STATE",
+        "CHANGE_NETWORK_STATE",
+        "MODIFY_AUDIO_SETTINGS",
+        "INTERNET"
+      ]
+    },
     "experiments": {
       "typedRoutes": true
     }

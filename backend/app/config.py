@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     ollama_translation_model: str = Field(default="mistral:latest", alias="OLLAMA_TRANSLATION_MODEL")
     ollama_vision_model: str = Field(default="llava:latest", alias="OLLAMA_VISION_MODEL")
 
-    whisper_model: str = Field(default="base", alias="WHISPER_MODEL")
+    whisper_model: str = Field(default="large-v2", alias="WHISPER_MODEL")
     whisper_device: str = Field(default="cpu", alias="WHISPER_DEVICE")
     whisper_compute_type: str = Field(default="int8", alias="WHISPER_COMPUTE_TYPE")
     whisper_word_timestamps: bool = Field(default=True, alias="WHISPER_WORD_TIMESTAMPS")
@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     tts_model: str = Field(default="tts_models/multilingual/multi-dataset/xtts_v2", alias="TTS_MODEL")
     tamil_tts_model: str = Field(default="facebook/mms-tts-tam", alias="TAMIL_TTS_MODEL")
     tts_prefer_google: bool = Field(default=True, alias="TTS_PREFER_GOOGLE")
+    offline_pipeline: bool = Field(default=False, alias="OFFLINE_PIPELINE")
+    translation_provider: str = Field(default="auto", alias="TRANSLATION_PROVIDER")
+    gender_model_path: str = Field(default="", alias="GENDER_MODEL_PATH")
+    voice_clone_use_resemblyzer: bool = Field(default=True, alias="VOICE_CLONE_USE_RESEMBLYZER")
+    collect_pipeline_metrics: bool = Field(default=True, alias="COLLECT_PIPELINE_METRICS")
     tts_concurrency: int = Field(default=8, alias="TTS_CONCURRENCY")
     elevenlabs_api_key: str = Field(default="", alias="ELEVENLABS_API_KEY")
     elevenlabs_voice_id: str = Field(default="", alias="ELEVENLABS_VOICE_ID")
@@ -101,6 +106,19 @@ class Settings(BaseSettings):
         if self.public_object_reads is not None:
             return self.public_object_reads
         return not self.is_production
+
+    @property
+    def effective_translation_provider(self) -> str:
+        provider = (self.translation_provider or "auto").strip().lower()
+        if self.offline_pipeline and provider == "auto":
+            return "opus_mt"
+        return provider
+
+    @property
+    def effective_tts_prefer_google(self) -> bool:
+        if self.offline_pipeline:
+            return False
+        return self.tts_prefer_google
 
     def extra_cors_origins(self) -> list[str]:
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]

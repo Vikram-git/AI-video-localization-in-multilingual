@@ -41,6 +41,13 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
+        name="call"
+        options={{
+          title: "Call",
+          tabBarIcon: ({ color, size }) => <Feather name="phone" color={color} size={size} />
+        }}
+      />
+      <Tabs.Screen
         name="settings"
         options={{
           title: "Settings",

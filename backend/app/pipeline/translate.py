@@ -8,6 +8,7 @@ import httpx
 import redis
 
 from app.config import get_settings
+from app.pipeline.providers.opus_mt import opus_mt_available, translate_opus_mt
 from app.pipeline.providers.translation import licensed_provider_name, translate_licensed
 from app.utils.glossary import protect_terms, restore_terms
 from app.utils.language import normalize_lang_code, to_google_translate_code
@@ -236,6 +237,7 @@ async def _translate_one_text(
     source_text: str,
     target_lang: str,
     glossary_terms: list[tuple[str, str]] | None = None,
+    source_lang: str | None = None,
 ) -> str:
     source_text = (source_text or "").strip()
     if not source_text:
@@ -263,10 +265,21 @@ async def _translate_one_text(
 
     translated = ""
     last_error: Exception | None = None
+    provider = settings.effective_translation_provider
+    src_lang = source_lang or "en"
+
     for attempt in range(1, 4):
         try:
-            licensed = await translate_licensed(client, work_text, target_lang)
-            raw = licensed if licensed else await _google_translate(client, work_text, target_lang_code)
+            raw = ""
+            if provider in {"opus_mt", "auto"} and opus_mt_available(src_lang, target_lang_code):
+                opus_result = await asyncio.to_thread(translate_opus_mt, work_text, src_lang, target_lang_code)
+                if opus_result:
+                    raw = opus_result
+            if not raw and provider != "opus_mt":
+                licensed = await translate_licensed(client, work_text, target_lang)
+                raw = licensed if licensed else await _google_translate(client, work_text, target_lang_code)
+            elif not raw and provider == "opus_mt":
+                raise RuntimeError(f"OPUS-MT has no model for {src_lang}->{target_lang_code}")
             translated = _clean_translated_text(raw, target_lang)
             if _is_valid_translation(translated, target_lang):
                 break
@@ -305,10 +318,13 @@ async def _translate_batch(
     texts: list[str],
     target_lang: str,
     glossary_terms: list[tuple[str, str]] | None = None,
+    source_lang: str | None = None,
 ) -> list[str]:
     """Translate many short segments in one request when possible."""
-    if licensed_provider_name() or glossary_terms:
-        return [await _translate_one_text(client, text, target_lang, glossary_terms) for text in texts]
+    if licensed_provider_name() or glossary_terms or settings.effective_translation_provider == "opus_mt":
+        return [
+            await _translate_one_text(client, text, target_lang, glossary_terms, source_lang) for text in texts
+        ]
     if len(texts) == 1:
         return [await _translate_one_text(client, texts[0], target_lang, glossary_terms)]
 
@@ -343,7 +359,7 @@ async def _translate_batch(
             for local_i, global_i in enumerate(missing_idxs):
                 cleaned = _clean_translated_text(split[local_i], target_lang)
                 if not _is_valid_translation(cleaned, target_lang):
-                    cleaned = await _translate_one_text(client, texts[global_i], target_lang, glossary_terms)
+                    cleaned = await _translate_one_text(client, texts[global_i], target_lang, glossary_terms, source_lang)
                 else:
                     redis_client.setex(
                         _cache_key(texts[global_i], target_lang_code),
@@ -359,7 +375,7 @@ async def _translate_batch(
 
     async def _one(global_i: int) -> tuple[int, str]:
         async with semaphore:
-            value = await _translate_one_text(client, texts[global_i], target_lang, glossary_terms)
+            value = await _translate_one_text(client, texts[global_i], target_lang, glossary_terms, source_lang)
             return global_i, value
 
     filled = await asyncio.gather(*[_one(i) for i in missing_idxs])
@@ -376,6 +392,7 @@ async def translate_all(
     target_lang: str,
     on_progress: ProgressCallback | None = None,
     glossary_terms: list[tuple[str, str]] | None = None,
+    source_lang: str | None = None,
 ) -> list[dict]:
     """Translate all segments via licensed APIs when configured, else batched Google Translate."""
     if not segments:
@@ -393,7 +410,7 @@ async def translate_all(
             translated_by_local: dict[int, str] = {i: "" for i, t in enumerate(texts) if not t}
             if nonempty_map:
                 values = await _translate_batch(
-                    client, [t for _, t in nonempty_map], target_lang, glossary_terms
+                    client, [t for _, t in nonempty_map], target_lang, glossary_terms, source_lang
                 )
                 for (local_i, _), value in zip(nonempty_map, values):
                     translated_by_local[local_i] = value

@@ -17,13 +17,17 @@ from app.models.account import GlossaryEntry
 from app.models.job import Job, JobStatus
 from app.models.user import User
 from app.pipeline.compose import compose_video
+from app.pipeline.evaluation.metrics import compute_pipeline_metrics
+from app.pipeline.gender import detect_gender, resolve_voice_gender
 from app.pipeline.lipsync import apply_lipsync
 from app.pipeline.normalize import normalize_video
+from app.pipeline.providers.opus_mt import opus_mt_available
 from app.pipeline.providers.translation import licensed_provider_name
 from app.pipeline.subtitles import generate_subtitles
 from app.pipeline.transcribe import transcribe_parallel
 from app.pipeline.translate import _is_valid_translation, translate_all
 from app.pipeline.tts import resolve_tts_language, synthesize_tts_aligned
+from app.pipeline.voice_clone import compute_speaker_embedding, extract_reference_clip
 from app.services.billing_service import add_usage, ensure_usage_period, remaining_minutes
 from app.services.job_service import (
     CANCELLED_MESSAGE,
@@ -45,6 +49,17 @@ settings = get_settings()
 
 class JobCancelled(RuntimeError):
     """Raised when the user cancels a job that is already running."""
+
+
+def _translation_provider_label(source_lang: str | None, target_lang: str) -> str:
+    provider = settings.effective_translation_provider
+    src = (source_lang or "en").split("-", 1)[0]
+    if provider == "opus_mt" or (provider == "auto" and opus_mt_available(src, target_lang)):
+        return "opus_mt"
+    licensed = licensed_provider_name()
+    if licensed:
+        return licensed
+    return "google_gtx"
 
 
 def _progress(job_id: str, stage: str, percent: int, message: str) -> None:
@@ -148,12 +163,33 @@ async def _finish_media(
     if watermark is None:
         watermark = plan.watermark
     compose_input = normalized_path
+    lipsync_status = options.get("lipsync_status")
     if options.get("lip_sync") and plan.lip_sync:
         _progress(job_id, "lipsync", 88, "Aligning picture to dubbed speech")
         lipsync_path = str(temp_dir / "lipsync.mp4")
         result = apply_lipsync(normalized_path, dubbed_path, lipsync_path)
         compose_input = result["path"]
-        options = {**options, "lipsync_status": result["status"]}
+        lipsync_status = result["status"]
+        options = {**options, "lipsync_status": lipsync_status}
+        job.options = options
+
+    if settings.collect_pipeline_metrics:
+        source_texts = [(seg.get("text") or "").strip() for seg in translated_segments if (seg.get("text") or "").strip()]
+        translated_texts = [
+            (seg.get("translated") or "").strip() for seg in translated_segments if (seg.get("translated") or "").strip()
+        ]
+        options = {
+            **options,
+            "pipeline_metrics": compute_pipeline_metrics(
+                reference_transcript=" ".join(source_texts) if source_texts else None,
+                hypothesis_transcript=" ".join(translated_texts) if translated_texts else None,
+                source_segments=source_texts,
+                translated_segments=translated_texts,
+                dubbed_audio_path=dubbed_path,
+                video_path=compose_input,
+                lipsync_status=lipsync_status,
+            ),
+        }
         job.options = options
 
     subtitle_paths = generate_subtitles(translated_segments, str(temp_dir), "localized")
@@ -190,7 +226,7 @@ async def _finish_media(
         vtt_url=vtt_url,
         elapsed=elapsed,
         original_audio_url=original_audio_url,
-        translation_provider=licensed_provider_name() or "google_gtx",
+        translation_provider=options.get("translation_provider") or licensed_provider_name() or "google_gtx",
         billed_seconds=billed,
         segments=translated_segments,
     )
@@ -235,6 +271,27 @@ async def _run_pipeline_async(job_id: str, video_url: str, target_lang: str, opt
             video_duration = _probe_video_duration_seconds(normalized_path)
             await _enforce_quota(session, job, video_duration)
 
+            gender_info = await asyncio.to_thread(detect_gender, audio_path)
+            resolved_gender = resolve_voice_gender(options.get("voice_gender"), gender_info)
+            options = {
+                **options,
+                "detected_gender": gender_info.get("label"),
+                "gender_confidence": gender_info.get("confidence"),
+                "gender_method": gender_info.get("method"),
+                "resolved_voice_gender": resolved_gender,
+            }
+            job.options = options
+            _progress(job_id, "transcribing", 22, f"Speaker gender detected ({gender_info.get('label')})")
+
+            speaker_wav: str | None = None
+            if options.get("voice_clone"):
+                ref_path = str(temp_dir / "speaker_ref.wav")
+                speaker_wav = await asyncio.to_thread(extract_reference_clip, audio_path, ref_path)
+                embedding = await asyncio.to_thread(compute_speaker_embedding, speaker_wav)
+                if embedding:
+                    options = {**options, "speaker_embedding_dim": len(embedding)}
+                    job.options = options
+
             if rerender and job.segments:
                 translated_segments = list(job.segments)
                 await update_job_progress(session, job, "editing", 50)
@@ -264,12 +321,19 @@ async def _run_pipeline_async(job_id: str, video_url: str, target_lang: str, opt
                     _progress(job_id, "translating", percent, f"Translated {done}/{total} segments")
 
                 glossary_terms = await _glossary_terms(session, job)
+                source_lang = job.source_language or detected_lang or "en"
                 translated_segments = await translate_all(
                     segments,
                     target_lang=target_lang,
                     on_progress=_on_translate_progress,
                     glossary_terms=glossary_terms,
+                    source_lang=source_lang,
                 )
+                options = {
+                    **options,
+                    "translation_provider": _translation_provider_label(source_lang, target_lang),
+                }
+                job.options = options
 
                 non_empty = [seg for seg in translated_segments if (seg.get("translated") or "").strip()]
                 if not non_empty:
@@ -297,6 +361,8 @@ async def _run_pipeline_async(job_id: str, video_url: str, target_lang: str, opt
                     target_lang,
                     dubbed_path,
                     total_duration_seconds=video_duration,
+                    speaker_wav=speaker_wav,
+                    voice_gender=options.get("resolved_voice_gender"),
                 )
             else:
                 dubbed_path = audio_path

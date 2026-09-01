@@ -77,12 +77,17 @@ export async function apiRequest<T>(
   }
 
   if (!response.ok) {
+    const payload = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+    const detail = payload?.detail;
+    const nested =
+      detail && typeof detail === "object" ? (detail as Record<string, unknown>).detail : undefined;
     const message =
-      (data && typeof data === "object" && "detail" in (data as any) && (data as any).detail) ||
-      (data && typeof data === "object" && "message" in (data as any) && (data as any).message) ||
+      (typeof nested === "string" && nested) ||
+      (typeof detail === "string" && detail) ||
+      (payload && typeof payload.message === "string" && payload.message) ||
       response.statusText ||
       `Request failed (${response.status})`;
-    const error: ApiError = new Error(typeof message === "string" ? message : `Request failed (${response.status})`);
+    const error: ApiError = new Error(message);
     error.status = response.status;
     error.data = data;
     throw error;
